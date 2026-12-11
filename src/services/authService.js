@@ -4,7 +4,8 @@ import {
   signInWithEmailAndPassword, 
   signOut,
   updatePassword,
-  sendPasswordResetEmail
+  sendPasswordResetEmail,
+  sendEmailVerification
 } from 'firebase/auth';
 import { doc, setDoc, getDoc, updateDoc, collection, getDocs } from 'firebase/firestore';
 
@@ -33,8 +34,32 @@ export const login = async (email, password) => {
   }
 };
 
-// Register
-export const register = async (email, password, fullName, role = 'user') => {
+// Send (or re-send) the e-mail verification link to the logged-in user
+export const sendVerificationEmail = async (user = auth.currentUser) => {
+  if (!user) throw new Error('No authenticated user');
+  auth.languageCode = 'pt-BR';
+  await sendEmailVerification(user);
+};
+
+// True only when the ID token (what the Firestore rules see) says the e-mail is verified.
+export const hasVerifiedEmailToken = async (user = auth.currentUser) => {
+  if (!user?.emailVerified) return false;
+  const { claims } = await user.getIdTokenResult();
+  // The cached token may predate the verification.
+  if (!claims.email_verified) await user.getIdToken(true);
+  return true;
+};
+
+// Re-read the account after the user clicked the verification link
+export const refreshEmailVerification = async () => {
+  const user = auth.currentUser;
+  if (!user) return false;
+  await user.reload();
+  return hasVerifiedEmailToken(auth.currentUser);
+};
+
+// Register. Every new account is a regular user; admins are promoted in the Firebase console.
+export const register = async (email, password, fullName, username) => {
   try {
     const userCredential = await createUserWithEmailAndPassword(auth, email, password);
     const user = userCredential.user;
@@ -43,14 +68,21 @@ export const register = async (email, password, fullName, role = 'user') => {
       uid: user.uid,
       email: email,
       fullName: fullName,
-      username: fullName.split(' ')[0] || email.split('@')[0], // Generate simple username
-      role: role,
+      username: (username || '').trim() || fullName.split(' ')[0] || email.split('@')[0],
+      role: 'user',
       active: true,
       createdAt: new Date().toISOString()
     };
 
     // Save user details to Firestore
     await setDoc(doc(db, 'users', user.uid), userData);
+
+    try {
+      await sendVerificationEmail(user);
+    } catch (error) {
+      // The account exists; the user can re-send the link from the app.
+      console.warn("Verification e-mail not sent:", error.code);
+    }
 
     return { ...user, ...userData };
   } catch (error) {
@@ -122,28 +154,6 @@ export const sendPasswordReset = async (email) => {
     await sendPasswordResetEmail(auth, email);
   } catch(error) {
     console.error("Error sending password reset:", error);
-    throw error;
-  }
-};
-
-// Create an admin user (can be called from browser console to bootstrap first admin)
-export const createAdminUser = async (email, password, fullName) => {
-  try {
-    const userCredential = await createUserWithEmailAndPassword(auth, email, password);
-    const user = userCredential.user;
-    const userData = {
-      uid: user.uid,
-      email: email,
-      fullName: fullName,
-      username: fullName.split(' ')[0] || email.split('@')[0],
-      role: 'admin',
-      active: true,
-      createdAt: new Date().toISOString()
-    };
-    await setDoc(doc(db, 'users', user.uid), userData);
-    return { ...user, ...userData };
-  } catch(error) {
-    console.error("Error creating admin user:", error);
     throw error;
   }
 };

@@ -2,13 +2,16 @@ import { db, auth } from '../config/firebase';
 import { 
   collection, 
   addDoc, 
-  deleteDoc, 
   doc, 
   updateDoc,
   query, 
   where, 
   getDocs,
-  arrayUnion 
+  arrayUnion,
+  arrayRemove,
+  deleteField,
+  serverTimestamp,
+  writeBatch
 } from 'firebase/firestore';
 import { DEFAULT_FAMILY_CONFIG } from '../constants/projectTypes.js';
 
@@ -70,31 +73,48 @@ export const updateProject = async (id, data) => {
   }
 };
 
+/** Deletes the project and, in the same batch, reserves its ID so it can never be recreated. */
 export const deleteProject = async (id) => {
   try {
-    await deleteDoc(doc(db, COLLECTION_NAME, id));
+    const user = auth.currentUser;
+    if (!user) throw new Error("No authenticated user");
+
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'deletedProjects', id), { deletedBy: user.uid, deletedAt: serverTimestamp() });
+    batch.delete(doc(db, COLLECTION_NAME, id));
+    await batch.commit();
   } catch (error) {
     console.error("Error deleting project:", error);
     throw error;
   }
 };
 
-export const addCollaborator = async (projectId, uid, role, displayName = null) => {
-  try {
-    const ref = doc(db, COLLECTION_NAME, projectId);
-    // Important: não fazemos getDoc aqui, porque o convidado ainda não tem read no projeto.
-    // updateDoc com arrayUnion permite o "self-join" permitido pelas rules.
-    const safeName = (displayName || '').trim();
-    await updateDoc(ref, {
-      collaborators: arrayUnion(uid),
-      [`collaboratorRoles.${uid}`]: role,
-      ...(safeName ? { [`collaboratorNames.${uid}`]: safeName } : {}),
-      updatedAt: new Date().toISOString()
-    });
-  } catch (error) {
-    console.error("Error adding collaborator:", error);
-    throw error;
-  }
+/**
+ * Removes one collaborator (owner only). The removal time is required by the rules:
+ * it invalidates any invite sent to this person before now.
+ */
+export const removeCollaborator = async (projectId, uid) => {
+  await updateProject(projectId, {
+    collaborators: arrayRemove(uid),
+    [`collaboratorRoles.${uid}`]: deleteField(),
+    [`collaboratorNames.${uid}`]: deleteField(),
+    [`removedMembers.${uid}`]: serverTimestamp()
+  });
+};
+
+/**
+ * Adds the invited user to a project inside a batch. The rules only accept this write
+ * when the same batch also marks the matching invite as accepted (see inviteService).
+ * No getDoc here: the invitee cannot read the project yet.
+ */
+export const addCollaboratorToBatch = (batch, projectId, uid, role, displayName = null) => {
+  const safeName = (displayName || '').trim();
+  batch.update(doc(db, COLLECTION_NAME, projectId), {
+    collaborators: arrayUnion(uid),
+    [`collaboratorRoles.${uid}`]: role,
+    ...(safeName ? { [`collaboratorNames.${uid}`]: safeName } : {}),
+    updatedAt: new Date().toISOString()
+  });
 };
 
 export const getProjectRole = (project, uid) => {

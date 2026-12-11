@@ -15,7 +15,7 @@ import { getUserBudgets, saveUserBudgets } from './services/budgetService';
 import { getUserCategories, saveUserCategories } from './services/categoriesService';
 import { getCreditCards, addCreditCard, deleteCreditCard } from './services/creditCardService';
 import { getCachedInsight, saveInsightToCache } from './services/insightService';
-import { getUserProjects, createProject, deleteProject, updateProject } from './services/projectService';
+import { getUserProjects, createProject, deleteProject, updateProject, removeCollaborator } from './services/projectService';
 import { getProjectTasks, addTask, updateTask, deleteTask, appendTaskComment } from './services/taskService';
 import { createInvite, getInvitesByEmail, acceptInvite, rejectInvite } from './services/inviteService';
 import { getNotifications, markNotificationRead } from './services/notificationService';
@@ -24,6 +24,9 @@ import { DEFAULT_EXPENSE_CATS, DEFAULT_INCOME_CATS } from './constants/categorie
 import { mergeCategoryNames, getClassificationsByName, createCategoryItem, buildTransactionCategoryFields, resolveCategoryForTransaction } from './utils/categoryModel';
 import { EMPTY_BUDGETS, setBudgetLimit, getBudgetLimitByName } from './utils/budgetModel';
 import { formatMoney, parseMoneyInput } from './utils/money';
+import { buildCsv } from './utils/csvExport';
+import { getAuthErrorMessage } from './utils/authErrors';
+import EmailVerificationNotice from './components/EmailVerificationNotice';
 import { getCategoryBudgetInfo, getCardInvoiceStats, getTransactionCategoryLabel } from './utils/financeCalculations';
 import { computeParcelaValue, computeParcelasPagas } from './utils/taskCalculations';
 import { usePermissions } from './hooks/usePermissions';
@@ -466,10 +469,7 @@ function App() {
       setAuthUsername(''); setAuthEmail(''); setAuthPassword(''); setAuthFullName(''); setAuthConfirmPassword('');
     } catch (error) {
        console.error(error.message);
-       if (error.code === 'auth/invalid-credential') setAuthError('Credenciais inválidas.');
-       else if (error.code === 'auth/email-already-in-use') setAuthError('Usuário já existe.');
-       else if (error.message === 'access-denied') setAuthError('Usuário bloqueado pelo administrador.');
-       else setAuthError('Ocorreu um erro. Tente novamente.');
+       setAuthError(getAuthErrorMessage(error, authMode));
     }
   };
 
@@ -1249,7 +1249,7 @@ function App() {
       t.type === 'income' ? 'Receita' : 'Despesa',
       t.amount.toString().replace('.', ',')
     ]);
-    const csvContent = "\uFEFF" + [headers.join(';'), ...rows.map(e => e.join(';'))].join('\n');
+    const csvContent = buildCsv(headers, rows);
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
@@ -1650,6 +1650,10 @@ function App() {
         hasExportableTransactions={filteredTransactions.length > 0}
         onExportCSV={exportToCSV}
       >
+        <EmailVerificationNotice
+          onVerified={() => getInvitesByEmail(currentUser.email).then(setInvites).catch(console.error)}
+        />
+
         {currentView === 'userSettings' && (
           <UserSettingsView currentUser={currentUser} onBack={() => setCurrentView('hub')} />
         )}
@@ -1719,7 +1723,7 @@ function App() {
               const { [uid]: _, ...restRoles } = rolesMap;
               const { [uid]: __, ...restNames } = namesMap;
               const newCollabs = (proj.collaborators || []).filter((id) => id !== uid);
-              updateProject(proj.id, { collaborators: newCollabs, collaboratorRoles: restRoles, collaboratorNames: restNames })
+              removeCollaborator(proj.id, uid)
                 .then(() => {
                   setProjects((prev) => prev.map((p) => (p.id === proj.id ? { ...p, collaborators: newCollabs, collaboratorRoles: restRoles, collaboratorNames: restNames } : p)));
                 })

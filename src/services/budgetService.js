@@ -42,11 +42,16 @@ export const getUserBudgets = async (userId, projectId = null) => {
     const normalized = normalizeBudgets(raw);
 
     if (needsBudgetMigration(raw)) {
-      await setDoc(docRef, {
-        ...serializeBudgetsForSave(normalized),
-        ownerId: raw.ownerId || userId,
-        projectId: raw.projectId ?? projectId ?? null,
-      });
+      try {
+        await setDoc(docRef, {
+          ...serializeBudgetsForSave(normalized),
+          ownerId: raw.ownerId || userId,
+          projectId: raw.projectId ?? projectId ?? null,
+        });
+      } catch (error) {
+        // Read-only members cannot write: they still get the normalized data.
+        if (error.code !== 'permission-denied') throw error;
+      }
     }
 
     return normalized;

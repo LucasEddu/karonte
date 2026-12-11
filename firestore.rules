@@ -13,43 +13,71 @@ service cloud.firestore {
       return isAuthenticated() &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.active == true;
     }
-    function userEmail() {
-      return request.auth.token.email;
+    function tokenEmail() {
+      return request.auth.token.email.lower();
+    }
+    function hasVerifiedEmail() {
+      return request.auth.token.email_verified == true;
     }
 
     function projectData(projectId) {
       return get(/databases/$(database)/documents/projects/$(projectId)).data;
     }
 
+    // 'geral' marks personal data and is never a project: nobody is a member of it,
+    // even if a projects/geral document exists.
     function isProjectMember(projectId) {
-      let p = projectData(projectId);
-      return p.userId == request.auth.uid
-        || request.auth.uid in p.get('collaborators', []);
-    }
-
-    function projectRole(projectId) {
-      let p = projectData(projectId);
-      return p.userId == request.auth.uid
-        ? 'owner'
-        : (
-          request.auth.uid in p.get('collaboratorRoles', {})
-            ? p.collaboratorRoles[request.auth.uid]
-            : 'view'
+      return projectId != 'geral'
+        && (
+          projectData(projectId).userId == request.auth.uid
+          || request.auth.uid in projectData(projectId).get('collaborators', [])
         );
     }
 
+    function roleIn(p) {
+      return p.userId == request.auth.uid
+        ? 'owner'
+        : (
+          request.auth.uid in p.get('collaborators', [])
+            ? p.get('collaboratorRoles', {}).get(request.auth.uid, 'view')
+            : 'none'
+        );
+    }
+
+    // 'none' for anyone who is not currently in the project, even if a stale role entry exists.
+    function projectRole(projectId) {
+      return projectId == 'geral' ? 'none' : roleIn(projectData(projectId));
+    }
+
     function canAddInProject(projectId) {
-      let role = projectRole(projectId);
-      return role == 'owner' || role == 'add' || role == 'manage';
+      return projectRole(projectId) in ['owner', 'add', 'manage'];
     }
 
     function canDeleteInProject(projectId) {
-      let role = projectRole(projectId);
-      return role == 'owner' || role == 'manage';
+      return projectRole(projectId) in ['owner', 'manage'];
     }
 
     function canManageProject(projectId) {
       return projectRole(projectId) == 'owner';
+    }
+
+    // Atrio shares this Firebase project: modules stored under users/{uid}/modules/{moduleId}.
+    function isKnownModule(moduleId) {
+      return moduleId in ['fitness'];
+    }
+
+    // Records outside any project ('geral' is the legacy marker for the personal scope).
+    function isPersonal(data) {
+      return data.get('projectId', null) == null || data.projectId == 'geral';
+    }
+
+    function unchanged(field) {
+      return request.resource.data.get(field, null) == resource.data.get(field, null);
+    }
+
+    // The author and the project of a record never change after it is created.
+    function keepsScope() {
+      return unchanged('userId') && unchanged('projectId');
     }
 
     match /users/{uid} {
@@ -76,70 +104,164 @@ service cloud.firestore {
         && request.resource.data.userId == request.auth.uid
         && (
           request.resource.data.get('projectId', null) == null
-          || (
-            isProjectMember(request.resource.data.projectId)
-            && canAddInProject(request.resource.data.projectId)
-          )
+          || canAddInProject(request.resource.data.projectId)
         );
 
+      // In a project, write access depends on the CURRENT role, also for the author.
       allow update: if isAuthenticated() && isActiveUser()
+        && keepsScope()
         && (
-          resource.data.userId == request.auth.uid
-          || (
-            resource.data.get('projectId', null) != null
-            && isProjectMember(resource.data.projectId)
-            && canAddInProject(resource.data.projectId)
-          )
+          isPersonal(resource.data)
+            ? resource.data.userId == request.auth.uid
+            : canAddInProject(resource.data.projectId)
         );
 
       allow delete: if isAuthenticated() && isActiveUser()
         && (
-          resource.data.userId == request.auth.uid
+          isPersonal(resource.data)
+            ? resource.data.userId == request.auth.uid
+            : (
+              canDeleteInProject(resource.data.projectId)
+              || (resource.data.userId == request.auth.uid && canAddInProject(resource.data.projectId))
+            )
+        );
+    }
+
+    // Doc IDs: '{uid}' (personal) or '{projectOwnerUid}_{projectId}' (project).
+    match /budgets/{docId} {
+      // The ID binds the document to its owner and project, so neither can be changed.
+      function isValidBudgetWrite() {
+        let pid = request.resource.data.get('projectId', null);
+        return pid == null
+          ? (
+            docId == request.auth.uid
+            && request.resource.data.ownerId == request.auth.uid
+          )
+          : (
+            docId == projectData(pid).userId + '_' + pid
+            && request.resource.data.ownerId == projectData(pid).userId
+            && canAddInProject(pid)
+          );
+      }
+
+      // Decided by the ID alone, so members can also read a budget that was never saved.
+      function isMemberOfBudgetProject() {
+        let parts = docId.split('_');
+        return parts.size() == 2
+          && isProjectMember(parts[1])
+          && projectData(parts[1]).userId == parts[0];
+      }
+
+      allow read: if isAuthenticated() && isActiveUser()
+        && (
+          docId.matches('^' + request.auth.uid + '.*')
+          || isMemberOfBudgetProject()
+        );
+      allow create, update: if isAuthenticated() && isActiveUser() && isValidBudgetWrite();
+      allow delete: if isAuthenticated() && isActiveUser()
+        && (
+          docId.matches('^' + request.auth.uid + '.*')
           || (
             resource.data.get('projectId', null) != null
-            && isProjectMember(resource.data.projectId)
             && canDeleteInProject(resource.data.projectId)
           )
         );
     }
 
-    match /budgets/{docId} {
-      allow read, update, delete: if isAuthenticated() && isActiveUser()
-        && (
-          docId.matches('^' + request.auth.uid + '.*')
-          || (
-            resource.data.get('projectId', null) != null
-            && isProjectMember(resource.data.projectId)
-          )
-        );
-      allow create: if isAuthenticated() && isActiveUser()
-        && (
-          docId.matches('^' + request.auth.uid + '.*')
-          || (
-            request.resource.data.get('projectId', null) != null
-            && isProjectMember(request.resource.data.projectId)
-            && canAddInProject(request.resource.data.projectId)
-          )
-        );
-    }
-
     match /projects/{projectId} {
+      // IDs of deleted projects are never reused (their records still point to them).
+      // '_' is reserved as the separator in invite and budget IDs; auto IDs never have it.
+      function isValidNewProject() {
+        let d = request.resource.data;
+        return projectId != 'geral'
+          && projectId.matches('^[^_]+$')
+          && !exists(/databases/$(database)/documents/deletedProjects/$(projectId))
+          && d.userId == request.auth.uid
+          && d.get('collaborators', []) == []
+          && d.get('collaboratorRoles', {}) == {}
+          && d.get('collaboratorNames', {}) == {}
+          && !('removedMembers' in d);
+      }
+
+      // Removing a member (one per write) records when it happened, so invites sent
+      // before that moment stop working. The record cannot be edited any other way.
+      function recordsRemoval() {
+        let removed = resource.data.get('collaborators', [])
+          .removeAll(request.resource.data.get('collaborators', []));
+        let before = resource.data.get('removedMembers', {});
+        let after = request.resource.data.get('removedMembers', {});
+        let changed = after.diff(before).affectedKeys();
+        return removed.size() == 0
+          ? changed.size() == 0
+          : (
+            removed.size() == 1
+            && changed.hasOnly([removed[0]])
+            && after[removed[0]] == request.time
+          );
+      }
+
+      // The invite must be pending now and be marked as accepted in the same batch,
+      // so it cannot be used a second time after the member is removed.
+      function consumesInvite(invitePath, role) {
+        let invite = get(invitePath).data;
+        let inviteAfter = getAfter(invitePath).data;
+        return invite.status == 'pending'
+          && invite.projectId == projectId
+          && invite.toEmail == tokenEmail()
+          && invite.fromUid == resource.data.userId
+          && invite.role == role
+          && invite.sentAt > resource.data.get('removedMembers', {}).get(request.auth.uid, timestamp.value(0))
+          && inviteAfter.status == 'accepted'
+          && inviteAfter.toUid == request.auth.uid;
+      }
+
+      // An invited user may only add their own uid, with the role written in the invite.
+      function isInviteJoin() {
+        let uid = request.auth.uid;
+        let before = resource.data.get('collaborators', []);
+        let rolesBefore = resource.data.get('collaboratorRoles', {});
+        let rolesAfter = request.resource.data.get('collaboratorRoles', {});
+        let namesBefore = resource.data.get('collaboratorNames', {});
+        let namesAfter = request.resource.data.get('collaboratorNames', {});
+        return hasVerifiedEmail()
+          && uid != resource.data.userId
+          && !(uid in before)
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['collaborators', 'collaboratorRoles', 'collaboratorNames', 'updatedAt'])
+          && request.resource.data.collaborators == before.concat([uid])
+          && rolesAfter.diff(rolesBefore).affectedKeys().hasOnly([uid])
+          && namesAfter.diff(namesBefore).affectedKeys().hasOnly([uid])
+          && consumesInvite(
+            /databases/$(database)/documents/projectInvites/$(projectId + '_' + tokenEmail()),
+            rolesAfter[uid]
+          );
+      }
+
       allow read: if isAuthenticated() && isActiveUser()
         && (
           resource.data.userId == request.auth.uid
           || request.auth.uid in resource.data.get('collaborators', [])
         );
-      allow create: if isAuthenticated() && isActiveUser() && request.resource.data.userId == request.auth.uid;
+      allow create: if isAuthenticated() && isActiveUser() && isValidNewProject();
       allow update: if isAuthenticated() && isActiveUser()
+        && unchanged('userId')
         && (
-          canManageProject(projectId)
-          || (
-            !(request.auth.uid in resource.data.get('collaborators', []))
-            && request.auth.uid in request.resource.data.get('collaborators', [])
-            && resource.data.userId == request.resource.data.userId
-          )
+          (resource.data.userId == request.auth.uid && recordsRemoval())
+          || isInviteJoin()
         );
-      allow delete: if isAuthenticated() && isActiveUser() && canManageProject(projectId);
+      allow delete: if isAuthenticated() && isActiveUser()
+        && resource.data.userId == request.auth.uid
+        && existsAfter(/databases/$(database)/documents/deletedProjects/$(projectId));
+    }
+
+    // Written only by the owner, in the same batch that deletes the project. Permanent.
+    match /deletedProjects/{projectId} {
+      allow create: if isAuthenticated() && isActiveUser()
+        && projectData(projectId).userId == request.auth.uid
+        && !existsAfter(/databases/$(database)/documents/projects/$(projectId))
+        && request.resource.data.keys().hasOnly(['deletedBy', 'deletedAt'])
+        && request.resource.data.deletedBy == request.auth.uid
+        && request.resource.data.deletedAt == request.time;
     }
 
     match /tasks/{taskId} {
@@ -155,51 +277,75 @@ service cloud.firestore {
       allow create: if isAuthenticated() && isActiveUser()
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.get('projectId', null) != null
-        && isProjectMember(request.resource.data.projectId)
         && canAddInProject(request.resource.data.projectId);
 
       allow update: if isAuthenticated() && isActiveUser()
+        && keepsScope()
         && (
-          resource.data.userId == request.auth.uid
-          || (
-            resource.data.get('projectId', null) != null
-            && isProjectMember(resource.data.projectId)
-            && canAddInProject(resource.data.projectId)
-          )
+          isPersonal(resource.data)
+            ? resource.data.userId == request.auth.uid
+            : canAddInProject(resource.data.projectId)
         );
 
       allow delete: if isAuthenticated() && isActiveUser()
         && (
-          resource.data.userId == request.auth.uid
-          || (
-            resource.data.get('projectId', null) != null
-            && isProjectMember(resource.data.projectId)
-            && canDeleteInProject(resource.data.projectId)
-          )
+          isPersonal(resource.data)
+            ? resource.data.userId == request.auth.uid
+            : (
+              canDeleteInProject(resource.data.projectId)
+              || (resource.data.userId == request.auth.uid && canAddInProject(resource.data.projectId))
+            )
         );
     }
 
-    match /invites/{inviteId} {
+    // Doc ID: '{projectId}_{invitee email in lowercase}'.
+    // This collection replaces the old 'invites' one, which any user could write to and is now closed.
+    match /projectInvites/{inviteId} {
+      // Create or re-send: project owner only, always back to 'pending'.
+      function isOwnerInvite() {
+        let d = request.resource.data;
+        return d.keys().hasOnly(['fromUid', 'toEmail', 'projectId', 'projectName', 'role', 'status', 'createdAt', 'sentAt'])
+          && d.sentAt == request.time
+          && d.fromUid == request.auth.uid
+          && d.status == 'pending'
+          && d.role in ['view', 'add', 'manage']
+          && d.toEmail is string
+          && d.toEmail == d.toEmail.lower()
+          && d.projectId is string
+          && inviteId == d.projectId + '_' + d.toEmail
+          && projectData(d.projectId).userId == request.auth.uid;
+      }
+
+      // The invitee may only answer a pending invite.
+      function isInviteeAnswer() {
+        return hasVerifiedEmail()
+          && resource.data.toEmail == tokenEmail()
+          && resource.data.status == 'pending'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'toUid', 'respondedAt'])
+          && request.resource.data.status in ['accepted', 'rejected']
+          && request.resource.data.toUid == request.auth.uid;
+      }
+
       allow read: if isAuthenticated() && isActiveUser()
         && (
           resource.data.fromUid == request.auth.uid
-          || resource.data.get('toUid', '') == request.auth.uid
-          || (resource.data.get('toEmail', '') != '' && resource.data.toEmail == userEmail())
+          || (hasVerifiedEmail() && resource.data.toEmail == tokenEmail())
         );
-      allow create: if isAuthenticated() && isActiveUser() && request.resource.data.fromUid == request.auth.uid;
+      allow create: if isAuthenticated() && isActiveUser() && isOwnerInvite();
       allow update: if isAuthenticated() && isActiveUser()
         && (
-          resource.data.fromUid == request.auth.uid
-          || resource.data.get('toUid', '') == request.auth.uid
-          || (resource.data.get('toEmail', '') != '' && resource.data.toEmail == userEmail())
+          (unchanged('projectId') && unchanged('toEmail') && isOwnerInvite())
+          || isInviteeAnswer()
         );
       allow delete: if isAuthenticated() && isActiveUser() && resource.data.fromUid == request.auth.uid;
     }
 
     match /notifications/{notificationId} {
-      allow read, update: if isAuthenticated() && isActiveUser() && resource.data.userId == request.auth.uid;
-      allow create: if isAuthenticated() && isActiveUser();
-      allow delete: if isAuthenticated() && isActiveUser() && resource.data.userId == request.auth.uid;
+      allow read, delete: if isAuthenticated() && isActiveUser() && resource.data.userId == request.auth.uid;
+      allow update: if isAuthenticated() && isActiveUser()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      allow create: if false;
     }
 
     match /userCategories/{uid} {
@@ -207,6 +353,15 @@ service cloud.firestore {
     }
 
     match /creditCards/{cardId} {
+      function canEditCard() {
+        return isPersonal(resource.data)
+          ? resource.data.userId == request.auth.uid
+          : (
+            canManageProject(resource.data.projectId)
+            || (resource.data.userId == request.auth.uid && canAddInProject(resource.data.projectId))
+          );
+      }
+
       allow read: if isAuthenticated() && isActiveUser()
         && (
           resource.data.userId == request.auth.uid
@@ -219,27 +374,22 @@ service cloud.firestore {
       allow create: if isAuthenticated() && isActiveUser()
         && request.resource.data.userId == request.auth.uid
         && (
-          request.resource.data.get('projectId', null) == null
-          || request.resource.data.projectId == 'geral'
-          || (
-            isProjectMember(request.resource.data.projectId)
-            && canManageProject(request.resource.data.projectId)
-          )
+          isPersonal(request.resource.data)
+          || canManageProject(request.resource.data.projectId)
         );
-      allow update, delete: if isAuthenticated() && isActiveUser()
-        && (
-          resource.data.userId == request.auth.uid
-          || (
-            resource.data.get('projectId', null) != null
-            && resource.data.projectId != 'geral'
-            && canManageProject(resource.data.projectId)
-          )
-        );
+      allow update: if isAuthenticated() && isActiveUser() && keepsScope() && canEditCard();
+      allow delete: if isAuthenticated() && isActiveUser() && canEditCard();
     }
 
     match /insights/{docId} {
-      allow read, write: if isAuthenticated() && isActiveUser()
+      allow read, delete: if isAuthenticated() && isActiveUser()
         && docId.matches('^' + request.auth.uid + '_.*');
+      allow create: if isAuthenticated() && isActiveUser()
+        && docId.matches('^' + request.auth.uid + '_.*')
+        && request.resource.data.userId == request.auth.uid;
+      allow update: if isAuthenticated() && isActiveUser()
+        && docId.matches('^' + request.auth.uid + '_.*')
+        && keepsScope();
     }
 
     match /activityLogs/{logId} {
@@ -257,7 +407,7 @@ service cloud.firestore {
           (request.resource.data.userId == request.auth.uid && request.resource.data.get('projectId', null) == null)
           || (
             request.resource.data.get('projectId', null) != null
-            && isProjectMember(request.resource.data.projectId)
+            && canAddInProject(request.resource.data.projectId)
           )
         );
       allow update: if false;
@@ -265,7 +415,10 @@ service cloud.firestore {
     }
 
     match /userSubscriptions/{uid} {
-      allow read, write: if isAuthenticated() && isActiveUser() && request.auth.uid == uid;
+      allow read, delete: if isAuthenticated() && isActiveUser() && request.auth.uid == uid;
+      allow create, update: if isAuthenticated() && isActiveUser()
+        && request.auth.uid == uid
+        && request.resource.data.userId == uid;
 
       match /items/{itemId} {
         allow read: if isAuthenticated() && isActiveUser()
@@ -276,13 +429,20 @@ service cloud.firestore {
               && isProjectMember(resource.data.projectId)
             )
           );
-        allow create, update: if isAuthenticated() && isActiveUser()
+        allow create: if isAuthenticated() && isActiveUser()
           && request.auth.uid == uid
+          && request.resource.data.userId == uid
           && (
-            request.resource.data.get('projectId', null) == null
-            || isProjectMember(request.resource.data.projectId)
+            isPersonal(request.resource.data)
+            || canAddInProject(request.resource.data.projectId)
           );
-        allow delete: if isAuthenticated() && isActiveUser() && request.auth.uid == uid;
+        allow update: if isAuthenticated() && isActiveUser()
+          && request.auth.uid == uid
+          && keepsScope()
+          && (isPersonal(resource.data) || canAddInProject(resource.data.projectId));
+        allow delete: if isAuthenticated() && isActiveUser()
+          && request.auth.uid == uid
+          && (isPersonal(resource.data) || canAddInProject(resource.data.projectId));
       }
     }
 
@@ -295,10 +455,20 @@ service cloud.firestore {
             && isProjectMember(resource.data.projectId)
           )
         );
+      // Any current member (including 'view') may keep a simulation in the project.
       allow create: if isAuthenticated() && isActiveUser()
-        && request.resource.data.userId == request.auth.uid;
-      allow update, delete: if isAuthenticated() && isActiveUser()
-        && resource.data.userId == request.auth.uid;
+        && request.resource.data.userId == request.auth.uid
+        && (
+          isPersonal(request.resource.data)
+          || isProjectMember(request.resource.data.projectId)
+        );
+      allow update: if isAuthenticated() && isActiveUser()
+        && resource.data.userId == request.auth.uid
+        && keepsScope()
+        && (isPersonal(resource.data) || isProjectMember(resource.data.projectId));
+      allow delete: if isAuthenticated() && isActiveUser()
+        && resource.data.userId == request.auth.uid
+        && (isPersonal(resource.data) || isProjectMember(resource.data.projectId));
     }
 
     match /importBatches/{batchId} {
@@ -316,21 +486,14 @@ service cloud.firestore {
         && request.resource.data.createdByUid == request.auth.uid
         && (
           request.resource.data.get('projectId', null) == null
-          || (
-            isProjectMember(request.resource.data.projectId)
-            && canAddInProject(request.resource.data.projectId)
-          )
+          || canAddInProject(request.resource.data.projectId)
         );
 
       allow update: if isAuthenticated() && isActiveUser()
         && resource.data.userId == request.auth.uid
-        && (
-          resource.data.get('projectId', null) == null
-          || (
-            isProjectMember(resource.data.projectId)
-            && canDeleteInProject(resource.data.projectId)
-          )
-        );
+        && keepsScope()
+        && unchanged('createdByUid')
+        && (isPersonal(resource.data) || canDeleteInProject(resource.data.projectId));
 
       allow delete: if false;
     }
@@ -350,21 +513,26 @@ service cloud.firestore {
         && request.resource.data.createdByUid == request.auth.uid
         && (
           request.resource.data.get('projectId', null) == null
-          || (
-            isProjectMember(request.resource.data.projectId)
-            && canAddInProject(request.resource.data.projectId)
-          )
+          || canAddInProject(request.resource.data.projectId)
         );
 
-      allow update, delete: if isAuthenticated() && isActiveUser()
+      allow update: if isAuthenticated() && isActiveUser()
         && resource.data.userId == request.auth.uid
-        && (
-          resource.data.get('projectId', null) == null
-          || (
-            isProjectMember(resource.data.projectId)
-            && canDeleteInProject(resource.data.projectId)
-          )
-        );
+        && keepsScope()
+        && unchanged('createdByUid')
+        && (isPersonal(resource.data) || canDeleteInProject(resource.data.projectId));
+
+      allow delete: if isAuthenticated() && isActiveUser()
+        && resource.data.userId == request.auth.uid
+        && (isPersonal(resource.data) || canDeleteInProject(resource.data.projectId));
+    }
+
+    // Atrio modules: private to the owner, not even the admin reads them (health data).
+    // Deploying these rules replaces the whole project's rules, so this block must stay.
+    match /users/{uid}/modules/{moduleId}/{path=**} {
+      allow read, write: if isAuthenticated() && isActiveUser()
+        && isOwner(uid)
+        && isKnownModule(moduleId);
     }
 
     match /{document=**} {

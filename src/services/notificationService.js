@@ -1,7 +1,6 @@
-import { db, auth } from '../config/firebase';
+import { db } from '../config/firebase';
 import {
   collection,
-  addDoc,
   updateDoc,
   doc,
   query,
@@ -34,24 +33,6 @@ export const markNotificationRead = async (notificationId) => {
     await updateDoc(doc(db, COLLECTION_NAME, notificationId), { read: true });
   } catch (error) {
     console.error('Error marking notification read:', error);
-    throw error;
-  }
-};
-
-export const createNotification = async (userId, type, data) => {
-  try {
-    const user = auth.currentUser;
-    if (!user) throw new Error('No authenticated user');
-
-    await addDoc(collection(db, COLLECTION_NAME), {
-      userId,
-      type,
-      data: data || {},
-      read: false,
-      createdAt: new Date().toISOString()
-    });
-  } catch (error) {
-    console.error('Error creating notification:', error);
     throw error;
   }
 };

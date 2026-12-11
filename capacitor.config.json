@@ -1,9 +1,5 @@
 {
   "appId": "com.karonte.app",
   "appName": "Karonte",
-  "webDir": "dist",
-  "server": {
-    "url": "http://SEU_IP_LOCAL:5173",
-    "cleartext": true
-  }
+  "webDir": "dist"
 }

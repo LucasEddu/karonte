@@ -35,11 +35,13 @@ batch e deduplicação por fingerprint nas importações. Arquivos importados s�
 
 - Dev: `npm run dev` (porta padrão do Vite 5173).
 - Produção web: hospedagem estática (Vercel; `.vercel` ignorado pelo git). Regras e índices do Firestore via `firebase deploy`.
+- VPS (desde 10/12/2026): https://karonte.asterline.com.br, Nginx servindo `dist/` em `/var/www/karonte`, HTTPS Let's Encrypt. Atualização manual: `npm run build` e envio de `dist/` por SSH.
 - Android: `npx cap sync android` e abrir no Android Studio.
 
 ## 5. Comandos
 
 `npm run dev` · `npm run build` (gera ícones PWA + build) · `npm run preview` · `npm test` · `npm run test:watch` · `npm run lint` ·
+`npm run test:rules` (regras no emulador; requer `firebase-tools`, `@firebase/rules-unit-testing` e Java 21+, ver `tests/rules/README.md`) ·
 `npm run generate:pwa-icons`.
 
 ## 6. Variáveis de ambiente (`.env.local`, só os nomes)
@@ -53,9 +55,10 @@ batch e deduplicação por fingerprint nas importações. Arquivos importados s�
 
 ## 8. Restrições conhecidas
 
-- `capacitor.config.json` traz `server.url` como placeholder (`SEU_IP_LOCAL`): troque pelo IP da sua máquina na rede local para testar no aparelho (cleartext, só desenvolvimento),
-  precisa ser removido para gerar um app de produção.
-- Pendências funcionais listadas na seção 19 do `DOCUMENTACAO.md` (ex.: coleção `insights` sem regra, iOS não criado).
+- `capacitor.config.json` não tem bloco `server` (o app Android usa o build de `dist/`). Para live reload, adicione `server.url` só localmente e não versione.
+- Convites ficam em `projectInvites/{projectId}_{email}` e exigem e-mail verificado; a coleção antiga `invites` é bloqueada pelas regras.
+- Excluir projeto grava `deletedProjects/{id}` no mesmo batch (o ID não pode ser recriado). Remover colaborador grava `removedMembers.{uid}`, que invalida convites anteriores.
+- Pendências funcionais listadas na seção 19 do `DOCUMENTACAO.md` (ex.: iOS não criado).
 - `App.jsx` ainda concentra muita lógica (refatoração em andamento).
 - Arquivos `tmp*.txt` na raiz são resíduos de logs de git: não fazem parte do app.
 - Projeto no Google Drive: `npm install` pode corromper pacotes; instalar em pasta temporária em `C:` e copiar de volta.

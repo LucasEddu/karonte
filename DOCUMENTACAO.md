@@ -367,7 +367,7 @@ Documentos legados com chaves `{categoria}: number` no nível raiz são migrados
 | `createdAt` | ISO string | Criação |
 | `updatedAt` | ISO string? | Atualização |
 
-### `invites/{id}`
+### `projectInvites/{projectId}_{email}`
 
 | Campo | Tipo | Descrição |
 |-------|------|-----------|
@@ -442,12 +442,13 @@ ID do documento: `buildInsightCacheId(uid, month, year, projectId)` → `{uid}_{
 | Coleção | Leitura | Escrita |
 |---------|---------|---------|
 | `users` | Próprio perfil ou admin | Criar: self com `role=user`, `active=true`. Update: owner (sem mudar role/active) ou admin |
-| `transactions` | Próprias OU membro do projeto | Criar/atualizar/excluir: próprio OU membro do projeto |
-| `budgets` | Doc ID começa com UID OU membro do projeto | Mesmo critério |
-| `projects` | Dono ou colaborador | Criar: dono. Update: dono OU self-join (aceitar convite). Delete: dono |
-| `tasks` | Próprias OU membro do projeto | Criar: membro do projeto. Update/delete: próprio OU membro |
-| `invites` | Remetente ou destinatário (e-mail/uid) | Criar: remetente. Update: remetente ou destinatário |
-| `notifications` | Destinatário (`userId`) | Criar: qualquer ativo. Update/delete: destinatário |
+| `transactions` | Próprias OU membro do projeto | Pessoal: autor. Projeto: papel atual (`add`/`manage`/dono); `userId` e `projectId` imutáveis |
+| `budgets` | Doc ID começa com UID OU membro do projeto | Pessoal: próprio. Projeto: dono, `add` ou `manage` (`view` não grava) |
+| `projects` | Dono ou colaborador | Criar: dono, sem membros, ID sem `_` e diferente de `geral`. Update: dono (remover membro registra `removedMembers.{uid}`), ou convidado com e-mail verificado e convite pendente posterior à remoção. Delete: dono, junto com o marcador |
+| `deletedProjects` | Ninguém | Dono, no mesmo batch que exclui o projeto; permanente |
+| `tasks` | Próprias OU membro do projeto | Papel atual no projeto; `userId` e `projectId` imutáveis |
+| `projectInvites` | Remetente ou destinatário com e-mail verificado | Criar/reenviar: dono do projeto. Destinatário: só aceita ou recusa |
+| `notifications` | Destinatário (`userId`) | Criar: ninguém. Update (só `read`)/delete: destinatário |
 | `userCategories` | Doc ID == `auth.uid` | Doc ID == `auth.uid` |
 | `creditCards` | Próprio OU cartão de projeto (não `'geral'`) | Mesmo critério |
 | `importBatches` | Próprio OU membro do projeto | Criar: membro com `canAddInProject`. Update: dono ou `canDeleteInProject` (desfazer) |
@@ -463,14 +464,14 @@ ID do documento: `buildInsightCacheId(uid, month, year, projectId)` → `{uid}_{
 | Função | Descrição |
 |--------|-----------|
 | `login(email, password)` | Login; rejeita usuário inativo |
-| `register(email, password, fullName, role?)` | Registro + doc em `users` |
+| `register(email, password, fullName, username)` | Registro (sempre `role=user`) + e-mail de verificação |
 | `logout()` | Encerra sessão |
 | `getAllUsers()` | Lista todos os usuários (admin) |
 | `toggleUserStatus(uid, currentStatus)` | Alterna `active` |
 | `updateUsername(uid, newUsername)` | Atualiza `username` |
 | `changeOwnPassword(user, newPassword)` | Altera senha do usuário logado |
 | `sendPasswordReset(email)` | E-mail de reset Firebase |
-| `createAdminUser(email, password, fullName)` | Bootstrap de admin (console) |
+| `sendVerificationEmail()` / `refreshEmailVerification()` | Reenvia e confere a verificação de e-mail (admin é promovido no console do Firebase) |
 
 ### `transactionService.js`
 
@@ -557,8 +558,9 @@ Campos do lote: `importFingerprint`, `periodStart`, `periodEnd`, `counts` (detec
 | `createProject(name)` | Novo projeto (owner) |
 | `getUserProjects(userId)` | Projetos próprios + compartilhados |
 | `updateProject(id, data)` | Atualização parcial |
-| `deleteProject(id)` | Exclui projeto |
-| `addCollaborator(projectId, uid, role, displayName?)` | Self-join via `arrayUnion` (aceite de convite) |
+| `deleteProject(id)` | Exclui o projeto e grava `deletedProjects/{id}` (batch) |
+| `removeCollaborator(projectId, uid)` | Remove um membro e registra a data (invalida convites anteriores) |
+| `addCollaboratorToBatch(batch, projectId, uid, role, displayName?)` | Entrada do convidado, no mesmo batch que aceita o convite |
 | `getProjectRole(project, uid)` | Retorna `'owner'`, `'view'`, `'add'`, `'manage'` ou `null` |
 
 ### `taskService.js`
@@ -576,7 +578,7 @@ Campos do lote: `importFingerprint`, `periodStart`, `periodEnd`, `counts` (detec
 |--------|-----------|
 | `createInvite(projectId, projectName, toEmail, role)` | Convite pendente |
 | `getInvitesByEmail(email)` | Convites recebidos |
-| `acceptInvite(inviteId)` | Aceita + `addCollaborator` |
+| `acceptInvite(inviteId)` | Entra no projeto e marca o convite como aceito (batch) |
 | `rejectInvite(inviteId)` | Rejeita convite |
 
 ### `notificationService.js`
@@ -585,7 +587,6 @@ Campos do lote: `importFingerprint`, `periodStart`, `periodEnd`, `counts` (detec
 |--------|-----------|
 | `getNotifications(userId)` | Até 50 notificações |
 | `markNotificationRead(id)` | Marca como lida |
-| `createNotification(userId, type, data)` | Cria notificação (não usado na UI atual) |
 
 ### `insightService.js`
 
@@ -1189,7 +1190,7 @@ npx cap sync android
 npx cap open android
 ```
 
-> `capacitor.config.json` pode conter `server.url` apontando para dev local — remover para build de produção.
+> `capacitor.config.json` não deve ter `server.url` versionado; use só localmente para live reload.
 
 ---
 
@@ -1230,13 +1231,12 @@ Arquivo: `.env.local` (não versionado)
 | Item | Detalhe |
 |------|---------|
 | `insights` sem regra Firestore | Cache de insights pode falhar com "permission denied" |
-| `createNotification` não usado | Convites exibidos via coleção `invites`, não `notifications` |
+| Coleção `notifications` sem criação | Convites vêm de `projectInvites`; as regras não permitem criar notificações |
 | Recorrentes só em memória | Clones no login não persistem no Firestore automaticamente |
 | `authUsername` no registro | Campo coletado na UI mas não enviado a `register()` |
 | Modais mortos | `inviteModalProject` e `projectToRename` existem no JSX sem gatilho de abertura |
 | Reconhecimento de voz | Depende do navegador; `onend` pode ler `chatInput` desatualizado (stale closure) |
 | `insights` / LLM | Insights são template fixo, não IA real |
-| Capacitor dev server | `server.url` no config aponta IP local — inadequado para loja |
 | iOS | Projeto Capacitor iOS não criado |
 | PDF de extrato Nubank (saldos) | Formato diário não é ideal; preferir **CSV/OFX** do e-mail |
 | PDF de nota fiscal | Extração heurística; preferir **XML NF-e** para precisão |
