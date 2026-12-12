@@ -1,31 +1,24 @@
-import React, { useState } from 'react';
+import RouteLink from './ui/RouteLink';
 import StatementImportView from './StatementImportView';
 import InvoiceImportView from './InvoiceImportView';
 import ImportHistoryView from './ImportHistoryView';
 
 const TABS = [
-  { id: 'statement', label: 'Extrato' },
-  { id: 'invoice', label: 'Nota fiscal' },
-  { id: 'history', label: 'Histórico' },
+  { id: 'statement', label: 'Extrato', path: '/importar/extrato' },
+  { id: 'invoice', label: 'Nota fiscal', path: '/importar/nota' },
+  { id: 'history', label: 'Histórico', path: '/importar/historico' },
 ];
 
 export default function ImportHubView(props) {
-  const [tab, setTab] = useState('statement');
+  const { tab, navigate } = props;
 
   return (
-    <main className="import-view main-content">
-      <div className="import-tabs card">
+    <div className="import-view main-content">
+      <nav className="tabs" aria-label="Seções de Importar">
         {TABS.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className={`import-tab ${tab === item.id ? 'import-tab--active' : ''}`}
-            onClick={() => setTab(item.id)}
-          >
-            {item.label}
-          </button>
+          <RouteLink key={item.id} to={item.path} navigate={navigate} aria-current={tab === item.id ? 'page' : undefined}>{item.label}</RouteLink>
         ))}
-      </div>
+      </nav>
 
       {tab === 'statement' ? <StatementImportView {...props} embedded /> : null}
       {tab === 'invoice' ? (
@@ -47,6 +40,6 @@ export default function ImportHubView(props) {
           formatMoney={props.formatMoney}
         />
       ) : null}
-    </main>
+    </div>
   );
 }

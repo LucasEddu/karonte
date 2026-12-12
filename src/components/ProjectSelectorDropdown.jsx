@@ -1,60 +1,29 @@
+import Icon from './ui/Icon';
+import RouteLink from './ui/RouteLink';
 import { getProjectRole } from '../services/projectService';
+import { roleLabel } from '../utils/permissions.js';
 
-export default function ProjectSelectorDropdown({
-  projects,
-  activeProjectId,
-  currentUserId,
-  onSelectProject,
-  onOpenProjectSettings,
-  onNewProject,
-  className = '',
-}) {
-  return (
-    <div className={`project-selector-dropdown ${className}`.trim()}>
-      <div className="project-selector-dropdown-header">Seus Projetos</div>
-      <div className="project-selector-dropdown-list">
-        <button
-          type="button"
-          className={`project-selector-item ${activeProjectId === null ? 'active' : ''}`}
-          onClick={() => onSelectProject(null)}
-        >
-          <span className="project-item-avatar">G</span>
-          <span className="project-item-name">Geral</span>
-        </button>
-        {projects.map((p) => {
-          const role = getProjectRole(p, currentUserId);
-          const isOwner = role === 'owner';
-          return (
-            <div key={p.id} className="project-item-wrapper">
-              <button
-                type="button"
-                className={`project-selector-item ${activeProjectId === p.id ? 'active' : ''}`}
-                onClick={() => onSelectProject(p.id)}
-              >
-                <span className="project-item-avatar">{p.name.charAt(0).toUpperCase()}</span>
-                <span className="project-item-name">{p.name}</span>
-                {p.isShared ? <span className="project-item-shared" title="Projeto compartilhado">👤</span> : null}
-              </button>
-              {isOwner ? (
-                <button
-                  type="button"
-                  className="project-item-settings-btn"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onOpenProjectSettings(p.id);
-                  }}
-                  title="Configurações do projeto"
-                >
-                  ⚙
-                </button>
-              ) : null}
-            </div>
-          );
-        })}
-      </div>
-      <button type="button" className="project-selector-add-btn" onClick={onNewProject}>
-        + Novo Projeto
+export default function ProjectSelector({ projects = [], activeProjectId, currentUserId, navigate, onSelectProject, onNewProject }) {
+  const item = (id, name, role) => (
+    <li key={id || 'personal'}>
+      <button type="button" className="menu-option" aria-current={activeProjectId === id ? 'true' : undefined} onClick={() => onSelectProject(id)}>
+        <span className="avatar" aria-hidden="true">{name.charAt(0).toUpperCase()}</span>
+        <span><b>{name}</b><small>{roleLabel(role)}</small></span>
+        {activeProjectId === id ? <Icon name="check" /> : null}
       </button>
+    </li>
+  );
+
+  return (
+    <div>
+      <ul>
+        {item(null, 'Pessoal', 'owner')}
+        {projects.map((p) => item(p.id, p.name || 'Projeto', getProjectRole(p, currentUserId)))}
+      </ul>
+      {activeProjectId ? (
+        <RouteLink to="/projeto" navigate={navigate} className="menu-row"><Icon name="users" /> Projeto e pessoas</RouteLink>
+      ) : null}
+      <button type="button" className="menu-row" onClick={onNewProject}><Icon name="plus" /> Novo projeto</button>
     </div>
   );
 }

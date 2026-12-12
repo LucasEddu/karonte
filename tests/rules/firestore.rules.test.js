@@ -311,15 +311,22 @@ describe('orçamentos', () => {
     await assertSucceeds(setDoc(ref, budget('outsider', null)));
   });
 
-  it('projeto: dono, add e manage gravam; view só lê', async () => {
+  it('projeto: dono e manage gravam; add e view só leem', async () => {
     const id = `owner_${P}`;
-    for (const uid of ['owner', 'adder', 'manager']) {
+    for (const uid of ['adder', 'viewer']) {
+      await assertFails(setDoc(doc(as(uid), 'budgets', id), budget('owner', P))); // create
+    }
+    for (const uid of ['owner', 'manager']) {
       await assertSucceeds(setDoc(doc(as(uid), 'budgets', id), budget('owner', P)));
     }
-    await assertSucceeds(getDoc(doc(as('viewer'), 'budgets', id)));
-    await assertFails(setDoc(doc(as('viewer'), 'budgets', id), budget('owner', P)));
-    await assertFails(deleteDoc(doc(as('viewer'), 'budgets', id)));
+    for (const uid of ['adder', 'viewer']) {
+      await assertSucceeds(getDoc(doc(as(uid), 'budgets', id)));
+      await assertFails(setDoc(doc(as(uid), 'budgets', id), budget('owner', P)));
+      await assertFails(updateDoc(doc(as(uid), 'budgets', id), { limits: { x: 1 } }));
+      await assertFails(deleteDoc(doc(as(uid), 'budgets', id)));
+    }
     await assertFails(getDoc(doc(as('outsider'), 'budgets', id)));
+    await assertSucceeds(deleteDoc(doc(as('manager'), 'budgets', id)));
   });
 
   it('migra orçamento antigo sem ownerId/projectId', async () => {
@@ -330,8 +337,8 @@ describe('orçamentos', () => {
   it('não grava no ID de outro nem troca o projeto', async () => {
     await assertFails(setDoc(doc(as('outsider'), 'budgets', 'owner'), budget('owner', null)));
     await assertFails(setDoc(doc(as('outsider'), 'budgets', `outsider_${P}`), budget('outsider', P)));
-    await assertFails(setDoc(doc(as('adder'), 'budgets', `owner_${P}`), budget('owner', null)));
-    await assertFails(setDoc(doc(as('adder'), 'budgets', `owner_${P}`), budget('adder', P)));
+    await assertFails(setDoc(doc(as('manager'), 'budgets', `owner_${P}`), budget('owner', null)));
+    await assertFails(setDoc(doc(as('manager'), 'budgets', `owner_${P}`), budget('manager', P)));
   });
 });
 
@@ -398,14 +405,33 @@ describe('simulações, cartões, assinaturas, insights e categorias', () => {
     await assertFails(addDoc(collection(as('outsider'), 'savingsScenarios'), record('outsider')));
   });
 
-  it('cartões: pessoal ("geral") e de projeto (só o dono cria)', async () => {
+  it('cartões: pessoal ("geral") e de projeto (dono e manage)', async () => {
     await assertSucceeds(setDoc(doc(as('outsider'), 'creditCards', 'c1'), record('outsider', 'geral')));
     await assertSucceeds(getDocs(query(collection(as('outsider'), 'creditCards'), where('userId', '==', 'outsider'), where('projectId', '==', 'geral'))));
     await assertFails(updateDoc(doc(as('outsider'), 'creditCards', 'c1'), { projectId: P }));
     await assertSucceeds(deleteDoc(doc(as('outsider'), 'creditCards', 'c1')));
     await assertSucceeds(setDoc(doc(as('owner'), 'creditCards', 'c2'), record('owner')));
-    await assertFails(setDoc(doc(as('manager'), 'creditCards', 'c3'), record('manager')));
-    await assertFails(deleteDoc(doc(as('manager'), 'creditCards', 'c2')));
+    await assertSucceeds(setDoc(doc(as('manager'), 'creditCards', 'c3'), record('manager')));
+    await assertSucceeds(updateDoc(doc(as('manager'), 'creditCards', 'c2'), { amount: 20 }));
+    await assertSucceeds(deleteDoc(doc(as('manager'), 'creditCards', 'c2')));
+    await assertSucceeds(deleteDoc(doc(as('owner'), 'creditCards', 'c3')));
+  });
+
+  it('cartões: add e view não gravam no projeto, nem o cartão que criaram antes', async () => {
+    await seed(async (db) => {
+      await setDoc(doc(db, 'creditCards', 'ofOwner'), record('owner'));
+      await setDoc(doc(db, 'creditCards', 'ofAdder'), record('adder'));
+      await setDoc(doc(db, 'creditCards', 'ofViewer'), record('viewer'));
+    });
+    for (const [uid, own] of [['adder', 'ofAdder'], ['viewer', 'ofViewer']]) {
+      const db = as(uid);
+      await assertFails(setDoc(doc(db, 'creditCards', `new_${uid}`), record(uid)));
+      for (const id of ['ofOwner', own]) {
+        await assertFails(updateDoc(doc(db, 'creditCards', id), { amount: 1 }));
+        await assertFails(deleteDoc(doc(db, 'creditCards', id)));
+      }
+    }
+    await assertFails(setDoc(doc(as('outsider'), 'creditCards', 'new_out'), record('outsider')));
   });
 
   it('assinaturas: documento pai e itens próprios', async () => {
@@ -773,5 +799,104 @@ describe('fase 2: recorrência e parcelas com id fixo', () => {
     const db = as('adder');
     await assertSucceeds(setDoc(doc(db, 'transactions', 'g_2'), { ...record('adder'), date: '2027-02-10T12:00:00.000Z' }));
     await assertSucceeds(getDocs(query(collection(db, 'transactions'), where('projectId', '==', P), where('date', '>=', '2025-06-01T00:00:00.000Z'), where('date', '<=', '2031-12-31T23:59:59.999Z'), orderBy('date', 'desc'))));
+  });
+});
+
+describe('CA-73: sair do projeto', () => {
+  const MEMBERS = ['adder', 'viewer', 'manager'];
+  const ref = (uid) => doc(as(uid), 'projects', P);
+  // The exact payload of projectService.leaveProject (same as a removal, for oneself).
+  const leaveFields = (uid) => ({
+    collaborators: arrayRemove(uid),
+    [`collaboratorRoles.${uid}`]: deleteField(),
+    [`collaboratorNames.${uid}`]: deleteField(),
+    [`removedMembers.${uid}`]: serverTimestamp(),
+  });
+
+  beforeEach(() => seed((db) => updateDoc(doc(db, 'projects', P), {
+    collaboratorNames: { adder: 'A', viewer: 'V', manager: 'M' },
+    removedMembers: { removed: Timestamp.fromMillis(1000) },
+  })));
+
+  it('qualquer membro não dono sai e perde o acesso; o que ele lançou fica no projeto', async () => {
+    for (const uid of MEMBERS) {
+      await assertSucceeds(removeMember(as(uid), uid));
+      await assertFails(getDoc(ref(uid)));
+      await assertFails(getDocs(query(collection(as(uid), 'transactions'), where('projectId', '==', P))));
+    }
+    await assertSucceeds(getDoc(doc(as('owner'), 'transactions', 'txAdder')));
+    await assertFails(updateDoc(doc(as('adder'), 'transactions', 'txAdder'), { amount: 1 }));
+    await assertFails(deleteDoc(doc(as('adder'), 'transactions', 'txAdder')));
+  });
+
+  it('funciona em projeto sem os mapas de nomes e de removidos', async () => {
+    await seed((db) => setDoc(doc(db, 'projects', P), { name: 'Antigo', userId: 'owner', collaborators: ['viewer'] }));
+    await assertSucceeds(removeMember(as('viewer'), 'viewer'));
+  });
+
+  it('membro não remove outra pessoa (nem junto consigo)', async () => {
+    for (const uid of MEMBERS) {
+      const other = uid === 'viewer' ? 'adder' : 'viewer';
+      await assertFails(removeMember(as(uid), other));
+      await assertFails(updateDoc(ref(uid), { ...leaveFields(uid), collaborators: arrayRemove(uid, other) }));
+      await assertFails(updateDoc(ref(uid), { ...leaveFields(uid), [`collaboratorRoles.${other}`]: deleteField() }));
+      await assertFails(updateDoc(ref(uid), { ...leaveFields(uid), [`collaboratorNames.${other}`]: deleteField() }));
+      await assertFails(updateDoc(ref(uid), { ...leaveFields(uid), [`removedMembers.${other}`]: serverTimestamp() }));
+    }
+    await assertFails(updateDoc(ref('adder'), { ...leaveFields('adder'), collaborators: [] }));
+  });
+
+  it('ao sair não altera papel, nome, dono nem qualquer outro campo', async () => {
+    const extras = [
+      { 'collaboratorRoles.viewer': 'manage' },
+      { 'collaboratorNames.viewer': 'x' },
+      { name: 'Meu' },
+      { userId: 'adder' },
+      { projectType: 'family' },
+      { updatedAt: NOW },
+      { collaborators: ['viewer', 'manager', 'outsider'] },
+      { 'removedMembers.removed': deleteField() },
+      { removedMembers: { adder: serverTimestamp() } },
+    ];
+    for (const extra of extras) {
+      const fields = { ...leaveFields('adder'), ...extra };
+      // A whole-map write cannot be combined with a field path inside the same map.
+      if (extra.removedMembers) delete fields['removedMembers.adder'];
+      await assertFails(updateDoc(ref('adder'), fields));
+    }
+    await assertFails(updateDoc(ref('adder'), { 'collaboratorRoles.adder': 'manage' }));
+  });
+
+  it('sair exige tirar papel e nome e registrar a hora do servidor', async () => {
+    for (const key of ['collaboratorRoles.adder', 'collaboratorNames.adder', 'removedMembers.adder', 'collaborators']) {
+      const fields = leaveFields('adder');
+      delete fields[key];
+      await assertFails(updateDoc(ref('adder'), fields));
+    }
+    await assertFails(updateDoc(ref('adder'), { ...leaveFields('adder'), 'removedMembers.adder': Timestamp.fromMillis(0) }));
+    await assertFails(updateDoc(ref('adder'), { ...leaveFields('adder'), 'collaboratorRoles.adder': 'manage' }));
+  });
+
+  it('dono não "sai"; estranho, ex-membro e bloqueado não gravam', async () => {
+    await assertFails(updateDoc(ref('owner'), { 'collaboratorRoles.adder': 'view', userId: 'adder' }));
+    for (const uid of ['outsider', 'removed', 'blocked']) {
+      await assertFails(removeMember(as(uid), uid));
+    }
+  });
+
+  it('quem saiu não volta sozinho nem com convite antigo; com um novo convite volta', async () => {
+    const send = () => setDoc(doc(as('owner'), 'projectInvites', INVITE_ID), invite());
+    await assertSucceeds(send());
+    await assertSucceeds(join('invitee'));
+    await assertSucceeds(send()); // left pending while still a member
+    await assertSucceeds(removeMember(as('invitee'), 'invitee'));
+    await assertFails(join('invitee'));
+    await assertFails(join('invitee', { consume: false }));
+    await assertFails(updateDoc(ref('invitee'), {
+      collaborators: arrayUnion('invitee'), 'collaboratorRoles.invitee': 'manage',
+    }));
+    await assertFails(updateDoc(ref('invitee'), { 'removedMembers.invitee': deleteField() }));
+    await assertSucceeds(send());
+    await assertSucceeds(join('invitee'));
   });
 });

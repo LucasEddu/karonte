@@ -1,3 +1,4 @@
+import { notifyError } from '../utils/notify.js';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { processChatMessage as parseChatMessage } from '../utils/chatParser';
 import { formatMoney } from '../utils/money';
@@ -179,7 +180,7 @@ export function useChatAssistant({
       ]);
     } catch (err) {
       console.error('Erro ao registrar via chat:', err);
-      alert('Erro ao registrar via chat');
+      notifyError('Não foi possível registrar pelo assistente. Tente de novo.');
     }
   }, [pendingActions, selectedMonth, selectedYear, customCategories, activeProjectId, setTransactions]);
 
@@ -373,7 +374,7 @@ export function useChatAssistant({
     recognition.onerror = (event) => {
       console.error('Speech Recognition Error', event.error);
       setIsRecording(false);
-      if (event.error === 'not-allowed') alert('Permissão de microfone negada.');
+      if (event.error === 'not-allowed') notifyError('Permissão de microfone negada.');
     };
 
     recognitionRef.current = recognition;

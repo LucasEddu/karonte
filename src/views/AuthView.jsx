@@ -52,10 +52,10 @@ export default function AuthView({
                 onChange={(e) => onConfirmPasswordChange(e.target.value)}
                 placeholder="Repita a senha acima"
                 required
-                style={authConfirmPassword && authPassword !== authConfirmPassword ? { borderColor: 'var(--danger-color)' } : {}}
+                style={authConfirmPassword && authPassword !== authConfirmPassword ? { borderColor: 'var(--danger)' } : {}}
               />
               {authConfirmPassword && authPassword !== authConfirmPassword ? (
-                <span style={{ fontSize: 10, color: 'var(--danger-color)', marginTop: 2 }}>As senhas não coincidem</span>
+                <span style={{ fontSize: 12, color: 'var(--danger)', marginTop: 2 }}>As senhas não coincidem</span>
               ) : null}
             </div>
           )}
@@ -71,7 +71,7 @@ export default function AuthView({
             </button>
           </p>
         </div>
-        <div style={{ marginTop: '20px', textAlign: 'center', fontSize: '11px', color: 'var(--text-tertiary)' }}>
+        <div style={{ marginTop: '20px', textAlign: 'center', fontSize: '0.75rem', color: 'var(--ink-subtle)' }}>
           Desenvolvido por Lucas Eduardo Moura Santos
         </div>
       </div>

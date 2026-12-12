@@ -27,7 +27,7 @@ export default function FinancialLeaksView({
   const report = useMemo(() => buildLeakReport(leaks), [leaks]);
 
   return (
-    <main className="main-content analytics-view leaks-view">
+    <div className="main-content analytics-view leaks-view">
       <section className="analytics-summary">
         <article className="analytics-summary-card card">
           <span>Maior aumento</span>
@@ -47,13 +47,13 @@ export default function FinancialLeaksView({
         </article>
         <article className="analytics-summary-card card">
           <span>Economia potencial/ano</span>
-          <strong style={{ color: 'var(--success-color)' }}>R$ {formatMoney(report.potentialAnnualSavings)}</strong>
+          <strong style={{ color: 'var(--success)' }}>R$ {formatMoney(report.potentialAnnualSavings)}</strong>
         </article>
       </section>
 
       <section className="card analytics-toolbar">
         <span className="analytics-scope-label">
-          Análise de {selectedMonth}/{selectedYear} — {activeProjectId ? 'Projeto ativo' : 'Geral (pessoal)'}
+          Análise de {selectedMonth}/{selectedYear} — {activeProjectId ? 'Projeto ativo' : 'Pessoal'}
         </span>
         <div className="leaks-severity-badges">
           <span className="leak-badge leak-badge--critical">{report.bySeverity.critical} críticos</span>
@@ -139,6 +139,6 @@ export default function FinancialLeaksView({
           )}
         </article>
       </section>
-    </main>
+    </div>
   );
 }

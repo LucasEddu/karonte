@@ -1,4 +1,5 @@
 import { PROJECT_TYPE_OPTIONS } from '../constants/projectTypes.js';
+import { roleLabel } from '../utils/permissions.js';
 
 export default function ProjectSettingsView({
   project,
@@ -10,6 +11,8 @@ export default function ProjectSettingsView({
   inviteRoleInput,
   inviteSending,
   canManageProject = false,
+  canLeaveProject = false,
+  onLeaveProject,
   onRenameValueChange,
   onProjectTypeChange,
   onFamilyConfigChange,
@@ -26,36 +29,40 @@ export default function ProjectSettingsView({
 }) {
   if (!project) {
     return (
-      <main className="main-content">
+      <div className="main-content">
         <div className="card list-section">
           <div className="list-header">
             <h2>Projeto não encontrado</h2>
           </div>
-          <button type="button" className="text-btn" onClick={onBack}>← Voltar</button>
+          <button type="button" className="btn btn-secondary" onClick={onBack}>Voltar</button>
         </div>
-      </main>
+      </div>
     );
   }
 
   const rolesMap = project.collaboratorRoles || {};
   const namesMap = project.collaboratorNames || {};
   const collaboratorIds = project.collaborators || [];
+  const selfName = currentUser.username || currentUser.displayName || currentUser.email;
+  const typeValue = projectTypeValue || project.projectType || 'default';
+  const personName = (uid) => (uid === currentUser.uid ? `${selfName} (você)` : namesMap[uid] || 'Participante sem nome');
 
   return (
-    <main className="main-content">
+    <div className="main-content">
       <div className="card list-section">
         <div className="list-header">
-          <h2>Configurações do projeto</h2>
+          <h2>{project.name}</h2>
         </div>
-        <div style={{ fontSize: 13, color: 'var(--text-tertiary)', marginBottom: 16 }}>
-          Gerencie o nome, participantes e permissões de “{project.name}”.
-        </div>
+        {!canManageProject ? (
+          <p className="settings-hint">Tipo: {PROJECT_TYPE_OPTIONS.find((o) => o.id === typeValue)?.label || typeValue}. Só o dono altera o projeto.</p>
+        ) : null}
 
+        {canManageProject ? (<>
         <section className="settings-block">
           <h3>Informações básicas</h3>
           <div className="form-group">
-            <label>Nome do projeto</label>
-            <input type="text" value={renameProjectValue || project.name} onChange={(e) => onRenameValueChange(e.target.value)} />
+            <label htmlFor="project-name">Nome do projeto</label>
+            <input id="project-name" type="text" value={renameProjectValue || project.name} onChange={(e) => onRenameValueChange(e.target.value)} />
           </div>
           <button type="button" className="submit-btn" onClick={onSaveName}>Salvar nome</button>
         </section>
@@ -64,8 +71,9 @@ export default function ProjectSettingsView({
           <h3>Tipo do projeto</h3>
           <p className="settings-hint">Apenas o dono pode alterar o tipo e configurações familiares.</p>
           <div className="form-group">
-            <label>Tipo</label>
+            <label htmlFor="project-type">Tipo</label>
             <select
+              id="project-type"
               value={projectTypeValue || project.projectType || 'default'}
               onChange={(e) => onProjectTypeChange?.(e.target.value)}
               disabled={!canManageProject}
@@ -86,15 +94,6 @@ export default function ProjectSettingsView({
                 />
                 <span>Mostrar contribuição por membro</span>
               </label>
-              <label className="checkbox-label">
-                <input
-                  type="checkbox"
-                  checked={familyConfigValue?.showSettlement !== false}
-                  disabled={!canManageProject}
-                  onChange={(e) => onFamilyConfigChange?.({ showSettlement: e.target.checked })}
-                />
-                <span>Mostrar acerto entre membros</span>
-              </label>
             </div>
           ) : null}
           {canManageProject ? (
@@ -104,30 +103,29 @@ export default function ProjectSettingsView({
           ) : null}
         </section>
 
+        </>) : null}
+
         <section className="settings-block">
-          <h3>Participantes</h3>
-          <p className="settings-hint">Apenas o dono pode gerenciar permissões.</p>
+          <h3>Pessoas</h3>
           <div className="participants-list">
             <div className="participant-row">
               <div className="participant-main">
-                <span className="participant-name">
-                  Dono: {project.userId === currentUser.uid
-                    ? (currentUser.username || currentUser.displayName || currentUser.email || project.userId)
-                    : project.userId}
-                </span>
-                <span className="participant-role-tag">Owner</span>
+                <span className="participant-name">{project.userId === currentUser.uid ? personName(project.userId) : 'Dono do projeto'}</span>
+                <span className="participant-role-tag">Dono</span>
               </div>
             </div>
             {collaboratorIds.map((uid) => (
               <div key={uid} className="participant-row">
                 <div className="participant-main">
-                  <span className="participant-name">Colaborador: {namesMap[uid] || '—'}</span>
-                  {!namesMap[uid] ? (
+                  <span className="participant-name">{personName(uid)}</span>
+                  {!canManageProject ? <span className="participant-role-tag">{roleLabel(rolesMap[uid])}</span> : null}
+                  {canManageProject && !namesMap[uid] ? (
                     <div className="participant-name-edit">
                       <input
                         className="participant-name-input"
                         type="text"
-                        placeholder="Nome do colaborador..."
+                        aria-label="Nome do participante"
+                        placeholder="Nome do participante"
                         onKeyDown={(e) => {
                           if (e.key !== 'Enter') return;
                           const val = e.currentTarget.value.trim();
@@ -140,37 +138,49 @@ export default function ProjectSettingsView({
                     </div>
                   ) : null}
                 </div>
-                <div className="participant-actions">
-                  <select
-                    className="participant-role-select"
-                    value={rolesMap[uid] || 'view'}
-                    onChange={(e) => onUpdateCollaboratorRole(uid, e.target.value)}
-                  >
-                    <option value="view">Apenas ver</option>
-                    <option value="add">Ver e incluir</option>
-                    <option value="manage">Ver, incluir e excluir</option>
-                  </select>
-                  <button type="button" className="text-btn danger" onClick={() => onRemoveCollaborator(uid)}>
-                    Remover
-                  </button>
-                </div>
+                {canManageProject ? (
+                  <div className="participant-actions">
+                    <select
+                      className="participant-role-select"
+                      aria-label={`Papel de ${personName(uid)}`}
+                      value={rolesMap[uid] || 'view'}
+                      onChange={(e) => onUpdateCollaboratorRole(uid, e.target.value)}
+                    >
+                      <option value="view">Só ver</option>
+                      <option value="add">Pode adicionar</option>
+                      <option value="manage">Gerente</option>
+                    </select>
+                    <button type="button" className="text-btn danger" onClick={() => onRemoveCollaborator(uid)}>Remover</button>
+                  </div>
+                ) : null}
               </div>
             ))}
           </div>
         </section>
 
+        {canLeaveProject ? (
+          <section className="settings-block">
+            <h3>Sair do projeto</h3>
+            <p className="settings-hint">Você perde o acesso aos dados. Os lançamentos que você registrou continuam no projeto.</p>
+            <button type="button" className="submit-btn" style={{ background: 'var(--danger)' }} onClick={onLeaveProject}>
+              Sair do projeto
+            </button>
+          </section>
+        ) : null}
+
+        {canManageProject ? (<>
         <section className="settings-block">
           <h3>Convidar novo participante</h3>
           <div className="form-group">
-            <label>E-mail</label>
-            <input type="email" value={inviteEmailInput} onChange={(e) => onInviteEmailChange(e.target.value)} placeholder="email@exemplo.com" />
+            <label htmlFor="invite-email">E-mail</label>
+            <input id="invite-email" type="email" value={inviteEmailInput} onChange={(e) => onInviteEmailChange(e.target.value)} placeholder="email@exemplo.com" />
           </div>
           <div className="form-group">
-            <label>Nível de acesso</label>
-            <select value={inviteRoleInput} onChange={(e) => onInviteRoleChange(e.target.value)}>
-              <option value="view">Apenas ver</option>
-              <option value="add">Ver e incluir registros</option>
-              <option value="manage">Ver, incluir e excluir registros</option>
+            <label htmlFor="invite-role">Nível de acesso</label>
+            <select id="invite-role" value={inviteRoleInput} onChange={(e) => onInviteRoleChange(e.target.value)}>
+              <option value="view">Só ver</option>
+              <option value="add">Pode adicionar</option>
+              <option value="manage">Gerente</option>
             </select>
           </div>
           <button type="button" className="submit-btn" onClick={onSendInvite} disabled={inviteSending || !inviteEmailInput.trim()}>
@@ -181,17 +191,13 @@ export default function ProjectSettingsView({
         <section className="settings-block">
           <h3>Zona perigosa</h3>
           <p className="settings-hint">Excluir o projeto remove também seus dados associados para você.</p>
-          <button type="button" className="submit-btn" style={{ background: 'var(--danger-color)' }} onClick={onDeleteProject}>
+          <button type="button" className="submit-btn" style={{ background: 'var(--danger)' }} onClick={onDeleteProject}>
             Excluir projeto
           </button>
         </section>
 
-        <div style={{ marginTop: 24 }}>
-          <button type="button" className="text-btn" onClick={onBack}>
-            ← Voltar para Dashboard
-          </button>
-        </div>
+        </>) : null}
       </div>
-    </main>
+    </div>
   );
 }

@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import Layer from '../ui/Layer';
 import { formatMoney, parseMoneyInput } from '../../utils/money';
 import { formatRelativeTime } from '../../utils/activityLog.js';
 
@@ -28,7 +30,10 @@ export default function TaskModal({
   onClose,
   onSave,
 }) {
+  const snapshot = JSON.stringify([title, type, metaValue, parcelaValue, parcelas, parcelasPaid]);
+  const [initial] = useState(snapshot);
   if (!open) return null;
+  const dirty = snapshot !== initial || Boolean(commentInput.trim());
 
   const parcelasNum = parseInt(parcelas, 10) || 0;
   const parcelaMoney = parseMoneyInput(parcelaValue);
@@ -45,12 +50,8 @@ export default function TaskModal({
   };
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-content modal-task" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <h2>{isEdit ? 'Editar tarefa' : 'Nova tarefa'}</h2>
-          <button type="button" className="close-btn" onClick={onClose}>✕</button>
-        </div>
+    <Layer variant="modal" title={isEdit ? 'Editar tarefa' : 'Nova tarefa'} onClose={onClose} dirty={dirty}>
+      <div className="modal-content modal-task">
         <div className="form-group">
           <label>Descrição da tarefa</label>
           <input
@@ -89,7 +90,7 @@ export default function TaskModal({
                 placeholder="0,00"
               />
               {parcelasNum > 0 && parcelaMoney > 0 ? (
-                <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 4 }}>
+                <div style={{ fontSize: 12, color: 'var(--ink-subtle)', marginTop: 4 }}>
                   Total calculado: R$ {formatMoney(parcelasNum * parcelaMoney)}
                 </div>
               ) : null}
@@ -114,7 +115,7 @@ export default function TaskModal({
                 placeholder="Ex: 3"
               />
               {parcelaMoney > 0 && parcelasPaidNum > 0 ? (
-                <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 4 }}>
+                <div style={{ fontSize: 12, color: 'var(--ink-subtle)', marginTop: 4 }}>
                   Abatimento calculado: R$ {formatMoney(Math.min(parcelasPaidNum, parcelasNum) * parcelaMoney)}
                 </div>
               ) : null}
@@ -192,6 +193,6 @@ export default function TaskModal({
           </button>
         </div>
       </div>
-    </div>
+    </Layer>
   );
 }

@@ -133,7 +133,7 @@ export default function SubscriptionsView({
   ];
 
   return (
-    <main className="main-content subscriptions-view">
+    <div className="main-content subscriptions-view">
       <div className="card subscriptions-summary">
         <h2>Central de Assinaturas</h2>
         <div className="subscriptions-stats">
@@ -209,6 +209,6 @@ export default function SubscriptionsView({
           ))}
         </div>
       )}
-    </main>
+    </div>
   );
 }

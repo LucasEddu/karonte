@@ -145,7 +145,7 @@ service cloud.firestore {
           : (
             docId == projectData(pid).userId + '_' + pid
             && request.resource.data.ownerId == projectData(pid).userId
-            && canAddInProject(pid)
+            && canDeleteInProject(pid) // owner or manage; 'add' only reads
           );
       }
 
@@ -242,6 +242,30 @@ service cloud.firestore {
           );
       }
 
+      // A member who is not the owner may only take themselves out, recording when, exactly as a
+      // removal by the owner does (so invites sent before stop working).
+      function isSelfLeave() {
+        let uid = request.auth.uid;
+        let before = resource.data.get('collaborators', []);
+        let rolesBefore = resource.data.get('collaboratorRoles', {});
+        let rolesAfter = request.resource.data.get('collaboratorRoles', {});
+        let namesBefore = resource.data.get('collaboratorNames', {});
+        let namesAfter = request.resource.data.get('collaboratorNames', {});
+        let removedBefore = resource.data.get('removedMembers', {});
+        let removedAfter = request.resource.data.get('removedMembers', {});
+        return uid != resource.data.userId
+          && uid in before
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['collaborators', 'collaboratorRoles', 'collaboratorNames', 'removedMembers'])
+          && request.resource.data.collaborators == before.removeAll([uid])
+          && rolesAfter.diff(rolesBefore).affectedKeys().hasOnly([uid])
+          && !(uid in rolesAfter)
+          && namesAfter.diff(namesBefore).affectedKeys().hasOnly([uid])
+          && !(uid in namesAfter)
+          && removedAfter.diff(removedBefore).affectedKeys().hasOnly([uid])
+          && removedAfter[uid] == request.time;
+      }
+
       allow read: if isAuthenticated() && isActiveUser()
         && (
           resource.data.userId == request.auth.uid
@@ -253,6 +277,7 @@ service cloud.firestore {
         && (
           (resource.data.userId == request.auth.uid && recordsRemoval())
           || isInviteJoin()
+          || isSelfLeave()
         );
       allow delete: if isAuthenticated() && isActiveUser()
         && resource.data.userId == request.auth.uid
@@ -358,13 +383,11 @@ service cloud.firestore {
     }
 
     match /creditCards/{cardId} {
+      // Project cards: owner or manage, whoever registered them; 'add' and 'view' only read.
       function canEditCard() {
         return isPersonal(resource.data)
           ? resource.data.userId == request.auth.uid
-          : (
-            canManageProject(resource.data.projectId)
-            || (resource.data.userId == request.auth.uid && canAddInProject(resource.data.projectId))
-          );
+          : canDeleteInProject(resource.data.projectId);
       }
 
       allow read: if isAuthenticated() && isActiveUser()
@@ -380,7 +403,7 @@ service cloud.firestore {
         && request.resource.data.userId == request.auth.uid
         && (
           isPersonal(request.resource.data)
-          || canManageProject(request.resource.data.projectId)
+          || canDeleteInProject(request.resource.data.projectId)
         );
       allow update: if isAuthenticated() && isActiveUser() && keepsScope() && canEditCard();
       allow delete: if isAuthenticated() && isActiveUser() && canEditCard();

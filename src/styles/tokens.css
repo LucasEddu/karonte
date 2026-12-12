@@ -1,0 +1,188 @@
+/* Karonte: tokens de design (produto Aster Line). Derivados do brandbook da Aster Line.
+   Fonte da verdade: docs/design-system.md. Contrastes conferidos por script (ver seção 3 do documento).
+   Tema claro em :root; tema escuro em [data-theme="dark"]. Sem dependência de rede. */
+
+@font-face {
+  font-family: "Space Grotesk";
+  src: url("../assets/fonts/SpaceGrotesk-Variable.woff2") format("woff2");
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  src: url("../assets/fonts/PlusJakartaSans-Variable.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+
+  /* Superfícies */
+  --bg: #f1f4f8;                 /* fundo da página (névoa) */
+  --surface: #ffffff;            /* cartões, barra lateral, barra inferior */
+  --surface-alt: #f1f4f8;        /* campos, faixas, linhas alternadas dentro de cartões */
+  --surface-elevated: #ffffff;   /* diálogos, folhas, menus flutuantes (com borda e sombra) */
+  --scrim: rgba(8, 27, 58, 0.5); /* fundo atrás de diálogo e folha */
+  --hover: #e9eef6;              /* linha ou item sob o cursor / selecionado em lista */
+
+  /* Texto */
+  --ink: #081b3a;                /* texto principal e títulos */
+  --ink-muted: #4b5563;          /* apoio: datas, legendas, rótulos */
+  --ink-subtle: #5b6675;         /* terciário: dicas, placeholder, metadados (continua 4,5:1) */
+
+  /* Ação */
+  --accent: #003aba;
+  --accent-hover: #002f96;
+  --accent-active: #002678;
+  --on-accent: #ffffff;
+  --accent-soft: #e3ebfb;        /* item selecionado, aba ativa, selo informativo */
+  --focus: #003aba;              /* anel de foco: 2px, deslocado 2px */
+
+  /* Bordas */
+  --line: #d5dae1;               /* divisor decorativo de 1px (não marca controle) */
+  --control: #7a8492;            /* borda de campo, botão secundário, caixa de seleção (3:1) */
+
+  /* Semânticas (texto e ícone sobre surface, surface-alt e bg: 4,5:1) */
+  --income: #0b6b3f;
+  --income-bg: #e2f3e9;
+  --expense: #b42318;
+  --expense-bg: #fdeae8;
+  --warning: #8a4b00;
+  --warning-bg: #fdf0d2;
+  --success: var(--income);
+  --success-bg: var(--income-bg);
+  --danger: var(--expense);
+  --danger-bg: var(--expense-bg);
+  --info: var(--accent);
+  --info-bg: var(--accent-soft);
+
+  /* Barras de limite (preenchimento: 3:1 sobre a trilha e sobre surface) */
+  --bar-ok: #003aba;
+  --bar-warn: #b45309;
+  --bar-over: #b42318;
+  --track: #d5dae1;
+
+  /* Desabilitado */
+  --disabled-bg: #e6eaf0;
+  --disabled-ink: #5b6675;
+
+  /* Gráficos: 5 séries categóricas (3:1 sobre surface e bg; distinguíveis em daltonismo) */
+  --chart-1: #003aba;
+  --chart-2: #c2410c;
+  --chart-3: #15803d;
+  --chart-4: #9333ea;
+  --chart-5: #5f6b7a;            /* "Outras" */
+  --chart-income: var(--income);
+  --chart-expense: var(--expense);
+  --chart-balance: var(--accent);
+  --chart-grid: #d5dae1;
+  --chart-axis: #4b5563;
+
+  --shadow-float: 0 8px 24px rgba(8, 27, 58, 0.16);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg: #081b3a;
+  --surface: #0d2347;
+  --surface-alt: #123059;
+  --surface-elevated: #16345f;
+  --scrim: rgba(0, 0, 0, 0.6);
+  --hover: #183563;
+
+  --ink: #ffffff;
+  --ink-muted: #b4bcc7;
+  --ink-subtle: #99a2ad;
+
+  --accent: #7fa3ff;
+  --accent-hover: #a3bcff;
+  --accent-active: #bfd0ff;
+  --on-accent: #081b3a;
+  --accent-soft: #17346b;
+  --focus: #7fa3ff;
+
+  --line: #2a3c5c;
+  --control: #99a2ad;
+
+  --income: #6ee7b7;
+  --income-bg: #0f3a40;
+  --expense: #ff7a70;
+  --expense-bg: #4a2036;
+  --warning: #f5c451;
+  --warning-bg: #41381f;
+
+  --bar-ok: #7fa3ff;
+  --bar-warn: #f5c451;
+  --bar-over: #ff7a70;
+  --track: #2a3c5c;
+
+  --disabled-bg: #1b3358;
+  --disabled-ink: #99a2ad;
+
+  --chart-1: #7fa3ff;
+  --chart-2: #ff8a4c;
+  --chart-3: #4ade80;
+  --chart-4: #d8b4fe;
+  --chart-5: #99a2ad;
+  --chart-grid: #2a3c5c;
+  --chart-axis: #b4bcc7;
+
+  --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+
+/* Independentes de tema */
+:root {
+  --font-display: "Space Grotesk", system-ui, sans-serif;
+  --font-text: "Plus Jakarta Sans", system-ui, sans-serif;
+
+  /* Escala tipográfica (mínimo 12px; campos 16px) */
+  --fs-micro: 0.75rem;     /* 12px: selo, rótulo da barra inferior */
+  --fs-legenda: 0.8125rem; /* 13px */
+  --fs-pequeno: 0.875rem;  /* 14px */
+  --fs-corpo: 1rem;        /* 16px: corpo e campos */
+  --fs-titulo-3: 1.25rem;  /* 20px */
+  --fs-titulo-2: 1.5rem;   /* 24px */
+  --fs-titulo-1: 1.5rem;   /* 24px (celular; "Lançamentos" + controle de mês cabem em 360px) */
+  --fs-valor: 2rem;        /* 32px: número de destaque */
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --space-16: 64px;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  --hit: 44px;             /* alvo de toque mínimo */
+  --focus-width: 2px;
+  --focus-offset: 2px;
+
+  --sidebar-w: 248px;
+  --bottom-nav-h: 64px;
+  --content-max: 1120px;
+
+  --dur-fast: 120ms;
+  --dur: 200ms;
+}
+
+@media (min-width: 768px) {
+  :root {
+    --fs-titulo-1: 2rem;   /* 32px no desktop */
+    --fs-valor: 2.5rem;    /* 40px */
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-fast: 0ms; --dur: 0ms; }
+}

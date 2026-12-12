@@ -1,26 +1,17 @@
 import { useEffect, useRef } from 'react';
+import Layer from './ui/Layer';
+import Icon from './ui/Icon';
 import { formatMoney } from '../utils/money';
 
 export default function ChatAssistant({
-  chatOpen,
-  setChatOpen,
-  unreadCount,
+  onClose,
   chatMessages,
   chatInput,
   setChatInput,
   pendingActions,
-  isRecording,
-  fabPosition,
-  isDraggingFab,
-  hasSpeechSupport,
-  fabButtonRef,
-  chatWindowRef,
-  chatWindowStyle,
   handleChatSubmit,
   handleChatConfirm,
   handleChatCancel,
-  handleVoiceToggle,
-  handleFabMouseDown,
   chatSuggestionClick,
 }) {
   const messagesRef = useRef(null);
@@ -30,7 +21,7 @@ export default function ChatAssistant({
   useEffect(() => {
     const el = messagesRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [chatMessages, pendingActions, chatOpen]);
+  }, [chatMessages, pendingActions]);
   const showActionCard = (msg) =>
     msg.sender === 'bot'
     && pendingActions.length > 0
@@ -40,40 +31,9 @@ export default function ChatAssistant({
       || msg.text.includes('Entendi a correção'));
 
   return (
-    <>
-      {!chatOpen && (
-        <button
-          type="button"
-          className={`chat-fab ${unreadCount > 0 ? 'has-unread' : ''}`}
-          onClick={() => { if (!isDraggingFab) setChatOpen(true); }}
-          onMouseDown={handleFabMouseDown}
-          ref={fabButtonRef}
-          style={{ left: `${fabPosition.x}px`, top: `${fabPosition.y}px` }}
-        >
-          <img src="/karonte-favicon-light.svg" alt="Karonte" className="fab-icon-img" />
-          {unreadCount > 0 ? <span className="fab-badge">{unreadCount}</span> : null}
-        </button>
-      )}
-
-      <aside
-        className={`chatbot-float-window ${chatOpen ? 'open' : ''}`}
-        ref={chatWindowRef}
-        style={chatWindowStyle}
-      >
-        <div className="chat-header">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div className="bot-avatar">
-              <img src="/karonte-favicon-light.svg" alt="K" />
-            </div>
-            <div className="bot-info">
-              <span className="bot-name">Karonte</span>
-              <span className="bot-status">Online</span>
-            </div>
-          </div>
-          <button type="button" className="chat-close-btn" onClick={() => setChatOpen(false)}>×</button>
-        </div>
-
-        <div className="chat-messages" ref={messagesRef}>
+    <Layer variant="side" title="Assistente" onClose={onClose} dirty={chatInput.trim().length > 0}>
+      <div className="assistant">
+        <div className="chat-messages" ref={messagesRef} aria-live="polite">
           {chatMessages.map((msg) => (
             <div key={msg.id} style={{ display: 'flex', flexDirection: 'column' }}>
               <div className={`chat-bubble ${msg.sender}`}>
@@ -87,7 +47,7 @@ export default function ChatAssistant({
                     <span>Tipo:</span>
                     <span
                       className="action-val"
-                      style={{ color: pendingActions[0].type === 'expense' ? 'var(--danger-color)' : 'var(--success-color)' }}
+                      style={{ color: pendingActions[0].type === 'expense' ? 'var(--danger)' : 'var(--success)' }}
                     >
                       {pendingActions[0].type === 'income' ? 'Receita' : 'Despesa'}
                     </span>
@@ -116,34 +76,25 @@ export default function ChatAssistant({
 
         <div className="chat-input-area">
           <div className="chat-suggestions">
-            <button type="button" className="suggestion-chip" onClick={() => chatSuggestionClick('50 ifood')}>🍟 50 ifood</button>
-            <button type="button" className="suggestion-chip" onClick={() => chatSuggestionClick('90 uber')}>🚗 90 uber</button>
-            <button type="button" className="suggestion-chip" onClick={() => chatSuggestionClick('Qual meu saldo?')}>📊 Qual meu saldo?</button>
+            <button type="button" className="suggestion-chip" onClick={() => chatSuggestionClick('50 ifood')}>50 ifood</button>
+            <button type="button" className="suggestion-chip" onClick={() => chatSuggestionClick('90 uber')}>90 uber</button>
+            <button type="button" className="suggestion-chip" onClick={() => chatSuggestionClick('Qual meu saldo?')}>Qual meu saldo?</button>
           </div>
           <form onSubmit={handleChatSubmit} className="chat-form">
             <input
               type="text"
               className="chat-input"
+              aria-label="Mensagem para o assistente"
               placeholder={pendingActions.length > 0 ? 'Sim ou Não...' : 'Ex: 120 da academia'}
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
             />
-            <button
-              type="button"
-              className={`chat-voice-btn ${isRecording ? 'recording' : ''}`}
-              onClick={handleVoiceToggle}
-              title={hasSpeechSupport ? 'Comando de Voz' : 'Seu navegador não suporta reconhecimento de voz da Web API.'}
-              disabled={!hasSpeechSupport}
-              style={!hasSpeechSupport ? { opacity: 0.5, cursor: 'not-allowed' } : {}}
-            >
-              🎙️
-            </button>
-            <button type="submit" className="chat-send-btn" disabled={!chatInput.trim()}>
-              ↑
+            <button type="submit" className="chat-send-btn" aria-label="Enviar" disabled={!chatInput.trim()}>
+              <Icon name="send" small />
             </button>
           </form>
         </div>
-      </aside>
-    </>
+      </div>
+    </Layer>
   );
 }

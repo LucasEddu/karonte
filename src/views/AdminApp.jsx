@@ -7,6 +7,10 @@ export default function AdminApp({
   resetSentId,
   adminOwnPassVisible,
   adminOwnPassInput,
+  adminOwnCurrentInput,
+  onOwnCurrentInputChange,
+  adminOwnConfirmInput,
+  onOwnConfirmInputChange,
   adminOwnPassMsg,
   onToggleTheme,
   onToggleOwnPassForm,
@@ -28,7 +32,7 @@ export default function AdminApp({
     <div className="admin-layout">
       <header className="top-bar admin-bar">
         <div className="user-info">
-          <div className="avatar" style={{ background: 'var(--primary-bg)', color: 'var(--primary-color)', fontWeight: 700 }}>A</div>
+          <div className="avatar" style={{ background: 'var(--accent-soft)', color: 'var(--accent)', fontWeight: 700 }}>A</div>
           <div className="user-details">
             <h3>Painel Admin</h3>
             <span>Gestão de Acessos — Karonte</span>
@@ -50,11 +54,35 @@ export default function AdminApp({
           <form onSubmit={onChangeOwnPassword} className="admin-own-pass-form">
             <input
               type="password"
-              placeholder="Nova senha de administrador"
+              aria-label="Senha atual"
+              placeholder="Senha atual"
+              autoComplete="current-password"
+              value={adminOwnCurrentInput}
+              onChange={(e) => onOwnCurrentInputChange(e.target.value)}
+              className="admin-inline-input"
+              required
+              autoFocus
+            />
+            <input
+              type="password"
+              aria-label="Nova senha (mínimo de 8 caracteres)"
+              placeholder="Nova senha (mínimo de 8 caracteres)"
+              autoComplete="new-password"
               value={adminOwnPassInput}
               onChange={(e) => onOwnPassInputChange(e.target.value)}
               className="admin-inline-input"
-              autoFocus
+              required
+              minLength={8}
+            />
+            <input
+              type="password"
+              aria-label="Repita a nova senha"
+              placeholder="Repita a nova senha"
+              autoComplete="new-password"
+              value={adminOwnConfirmInput}
+              onChange={(e) => onOwnConfirmInputChange(e.target.value)}
+              className="admin-inline-input"
+              required
             />
             <button type="submit" className="submit-btn">Salvar Senha</button>
             {adminOwnPassMsg ? (
@@ -74,11 +102,11 @@ export default function AdminApp({
           </div>
           <div className="admin-stat-card admin-stat-card--ok">
             <span className="admin-stat-label">Ativos</span>
-            <span className="admin-stat-value" style={{ color: 'var(--success-color)' }}>{activeUsers}</span>
+            <span className="admin-stat-value" style={{ color: 'var(--success)' }}>{activeUsers}</span>
           </div>
           <div className="admin-stat-card admin-stat-card--err">
             <span className="admin-stat-label">Bloqueados</span>
-            <span className="admin-stat-value" style={{ color: 'var(--danger-color)' }}>{blockedUsers}</span>
+            <span className="admin-stat-value" style={{ color: 'var(--danger)' }}>{blockedUsers}</span>
           </div>
         </div>
 
@@ -102,7 +130,7 @@ export default function AdminApp({
                 {users.map((u) => (
                   <tr key={u.id} className={editingUserId === u.id ? 'admin-row--editing' : ''}>
                     <td>{u.fullName || '—'}</td>
-                    <td style={{ color: 'var(--text-secondary)', fontSize: 10 }}>{u.email}</td>
+                    <td style={{ color: 'var(--ink-muted)', fontSize: 12 }}>{u.email}</td>
                     <td>
                       {editingUserId === u.id ? (
                         <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -132,7 +160,7 @@ export default function AdminApp({
                       </span>
                     </td>
                     <td>
-                      <span style={{ color: u.active ? 'var(--success-color)' : 'var(--danger-color)', fontSize: 11 }}>
+                      <span style={{ color: u.active ? 'var(--success)' : 'var(--danger)', fontSize: 12 }}>
                         {u.active ? '● Ativo' : '● Bloqueado'}
                       </span>
                     </td>
@@ -161,7 +189,7 @@ export default function AdminApp({
                           <button
                             type="button"
                             className="admin-action-btn"
-                            style={{ color: u.active ? 'var(--danger-color)' : 'var(--success-color)' }}
+                            style={{ color: u.active ? 'var(--danger)' : 'var(--success)' }}
                             onClick={() => onToggleUserStatus(u.id, u.active)}
                           >
                             {u.active ? '🚫 Bloquear' : '✅ Ativar'}

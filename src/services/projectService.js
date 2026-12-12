@@ -100,17 +100,27 @@ export const deleteProject = async (id) => {
   }
 };
 
-/**
- * Removes one collaborator (owner only). The removal time is required by the rules:
- * it invalidates any invite sent to this person before now.
- */
+// The removal time is required by the rules: it invalidates any invite sent before now.
+const removalFields = (uid) => ({
+  collaborators: arrayRemove(uid),
+  [`collaboratorRoles.${uid}`]: deleteField(),
+  [`collaboratorNames.${uid}`]: deleteField(),
+  [`removedMembers.${uid}`]: serverTimestamp()
+});
+
+/** Removes one collaborator (owner only). */
 export const removeCollaborator = async (projectId, uid) => {
-  await updateProject(projectId, {
-    collaborators: arrayRemove(uid),
-    [`collaboratorRoles.${uid}`]: deleteField(),
-    [`collaboratorNames.${uid}`]: deleteField(),
-    [`removedMembers.${uid}`]: serverTimestamp()
-  });
+  await updateProject(projectId, removalFields(uid));
+};
+
+/**
+ * The signed-in member leaves a project (not for the owner). Takes no uid on purpose, and writes
+ * nothing else (no updatedAt): the rules refuse any other change.
+ */
+export const leaveProject = async (projectId) => {
+  const user = auth.currentUser;
+  if (!user) throw new Error("No authenticated user");
+  await updateDoc(doc(db, COLLECTION_NAME, projectId), removalFields(user.uid));
 };
 
 /**

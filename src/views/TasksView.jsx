@@ -1,3 +1,4 @@
+import Icon from '../components/ui/Icon';
 import { computeParcelaValue, computeParcelasPagas, computeTaskProgressPct } from '../utils/taskCalculations';
 
 export default function TasksView({
@@ -18,7 +19,7 @@ export default function TasksView({
   onDeleteTask,
 }) {
   return (
-    <main className="main-content">
+    <div className="main-content">
       <div className="card list-section">
         <div className="list-header">
           <h2>Tarefas</h2>
@@ -73,7 +74,7 @@ export default function TasksView({
               return (
                 <li key={task.id} className={`task-item ${task.completed ? 'completed' : ''} ${isDespesa ? 'task-despesa' : ''}`}>
                   <label className="task-check-wrap">
-                    <input type="checkbox" checked={!!task.completed} onChange={() => onToggleTaskComplete(task)} />
+                    <input type="checkbox" checked={!!task.completed} disabled={!canAddToProject} aria-label={`Concluir ${task.title}`} onChange={() => onToggleTaskComplete(task)} />
                     <span className="task-check-custom" />
                   </label>
                   <div className="task-body">
@@ -81,16 +82,16 @@ export default function TasksView({
                       <span className="task-title">{task.title}</span>
                       {(task.comments?.length || 0) > 0 ? (
                         <span className="task-comment-badge" title={`${task.comments.length} comentário(s)`}>
-                          💬 {task.comments.length}
+                          {task.comments.length} comentário(s)
                         </span>
                       ) : null}
                       {parcelasCount > 0 && <span className="task-parcelas">{parcelasCount}x</span>}
                       <div className="task-actions">
                         {canAddToProject && isDespesa && meta > 0 && (
-                          <button type="button" className="task-btn-pay" onClick={() => onOpenPaymentModal(task)} title="Registrar pagamento">+ Abater</button>
+                          <button type="button" className="task-btn-pay" onClick={() => onOpenPaymentModal(task)} title="Registrar pagamento" aria-label={`Abater de ${task.title}`}>+ Abater</button>
                         )}
-                        {canAddToProject && <button type="button" className="task-btn-edit" onClick={() => onOpenTaskModal(task)} title="Editar">✎</button>}
-                        {canDeleteInProject && <button type="button" className="task-btn-delete" onClick={() => onDeleteTask(task.id)} title="Excluir">✕</button>}
+                        {canAddToProject && <button type="button" className="task-btn-edit" onClick={() => onOpenTaskModal(task)} title="Editar" aria-label={`Editar ${task.title}`}><Icon name="pen" small /></button>}
+                        {canDeleteInProject && <button type="button" className="task-btn-delete" onClick={() => onDeleteTask(task.id)} title="Excluir" aria-label={`Excluir ${task.title}`}><Icon name="trash" small /></button>}
                       </div>
                     </div>
                     {(meta > 0 || isDespesa) && (
@@ -121,6 +122,6 @@ export default function TasksView({
           </ul>
         )}
       </div>
-    </main>
+    </div>
   );
 }

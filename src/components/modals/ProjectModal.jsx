@@ -1,3 +1,4 @@
+import useEscape from '../ui/useEscape.js';
 import { PROJECT_TYPE_OPTIONS } from '../../constants/projectTypes.js';
 
 export default function ProjectModal({
@@ -9,6 +10,7 @@ export default function ProjectModal({
   onClose,
   onConfirm,
 }) {
+  useEscape(open, onClose);
   if (!open) return null;
 
   return (
@@ -16,7 +18,7 @@ export default function ProjectModal({
       <div className="modal-content">
         <div className="modal-header">
           <h2>Novo Projeto Orçamentário</h2>
-          <button type="button" className="close-btn" onClick={onClose}>✕</button>
+          <button type="button" className="close-btn" aria-label="Fechar" onClick={onClose}>✕</button>
         </div>
         <p className="modal-subtitle">
           Crie projetos para gerenciar orçamentos separados (ex: &quot;Construção da Casa&quot;, &quot;Família Silva&quot;).

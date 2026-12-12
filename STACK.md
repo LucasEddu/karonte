@@ -1,6 +1,6 @@
 # STACK — Karonte
 
-Retrato técnico atualizado em **13/11/2026**. Produto no `README.md`; detalhes extensos no `DOCUMENTACAO.md`.
+Retrato técnico atualizado em **12/12/2026**. Produto no `README.md`; detalhes extensos no `DOCUMENTACAO.md`.
 
 ## 1. Visão geral
 
@@ -26,6 +26,13 @@ Retrato técnico atualizado em **13/11/2026**. Produto no `README.md`; detalhes 
 | Testes | **Vitest ^3.2** + `jsdom` (`src/utils/__tests__`, `vitest.setup.js`) |
 | Lint | ESLint 9 (`react-hooks`, `react-refresh`) |
 
+## Interface (fase 3, 12/12/2026)
+
+- Rotas por hash (`#/inicio`, `#/planejar/orcamento`...), sem biblioteca: `src/router/routes.js` (tabela e regras) e `useHashRoute.js` (histórico e camadas). O projeto ativo não vai na URL (fica em `sessionStorage`).
+- Papéis na interface: `src/utils/permissions.js`. A proteção real continua nas regras do Firestore: orçamento e cartões do projeto só são gravados por dono e gerente; um membro (não dono) só altera o projeto para sair dele (`leaveProject`).
+- Visual: marca Aster Line. Tokens em `src/styles/tokens.css`, casca em `src/styles/shell.css`; tema claro, escuro ou do sistema.
+- Fontes locais (Space Grotesk, Plus Jakarta Sans, `src/assets/fonts`); sem Google Fonts nem CDN.
+
 ## 3. Fontes de dados
 
 Firestore (modelo detalhado no `DOCUMENTACAO.md`, seção 5) com cache local por escopo, consultas por janela de datas, escrita em
@@ -35,7 +42,7 @@ batch e deduplicação por fingerprint nas importações. Arquivos importados s�
 
 - Dev: `npm run dev` (porta padrão do Vite 5173).
 - Produção web: hospedagem estática (Vercel; `.vercel` ignorado pelo git). Regras e índices do Firestore via `firebase deploy`.
-- VPS (desde 10/12/2026): https://karonte.asterline.com.br, Nginx servindo `dist/` em `/var/www/karonte`, HTTPS Let's Encrypt. Atualização manual: `npm run build` e envio de `dist/` por SSH.
+- VPS (desde 10/12/2026): https://karonte.asterline.com.br, Nginx servindo `dist/` em `/var/www/karonte`, HTTPS Let's Encrypt, HSTS de 1 ano (sem `includeSubDomains`). Atualização manual: `npm run build` e envio de `dist/` por SSH.
 - Android: `npx cap sync android` e abrir no Android Studio.
 
 ## 5. Comandos

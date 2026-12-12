@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense, lazy } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef, Suspense, lazy } from 'react';
 import './App.css';
 import HubView from './components/HubView';
 import TransactionDrawer from './components/TransactionDrawer';
@@ -7,7 +7,7 @@ import ErrorBoundary from './components/ErrorBoundary';
 const ImportHubView = lazy(() => import('./components/ImportHubView'));
 import { auth } from './config/firebase';
 import { onAuthStateChanged } from 'firebase/auth';
-import { login, register, logout, getAllUsers, toggleUserStatus, updateUsername, changeOwnPassword, sendPasswordReset } from './services/authService';
+import { login, register, logout, getAllUsers, toggleUserStatus, updateUsername, changePasswordWithCurrent, sendPasswordReset } from './services/authService';
 import { addTransaction, addTransactionsBatch, deleteTransaction, updateTransaction, deleteTransactionsByIds, setTransactionsWithIds } from './services/transactionService';
 import { saveImportBatch, markImportBatchUndone } from './services/importBatchService';
 import { savePurchaseInvoice } from './services/purchaseInvoiceService';
@@ -15,11 +15,11 @@ import { getUserBudgets, saveUserBudgets } from './services/budgetService';
 import { getUserCategories, saveUserCategories } from './services/categoriesService';
 import { getCreditCards, addCreditCard, deleteCreditCard } from './services/creditCardService';
 import { getCachedInsight, saveInsightToCache } from './services/insightService';
-import { getUserProjects, createProject, deleteProject, updateProject, removeCollaborator, getProjectRole } from './services/projectService';
+import { getUserProjects, createProject, deleteProject, updateProject, removeCollaborator, leaveProject, getProjectRole } from './services/projectService';
 import { getProjectTasks, addTask, updateTask, deleteTask, appendTaskComment } from './services/taskService';
 import { createInvite, getInvitesByEmail, acceptInvite, rejectInvite } from './services/inviteService';
 import { getNotifications, markNotificationRead } from './services/notificationService';
-import { syncRecurrences, deleteRecurrenceOccurrence, deleteRecurrenceSeries, endRecurrenceSeries } from './services/recurrenceService';
+import { syncRecurrences, clearRecurringRootsCache, deleteRecurrenceOccurrence, deleteRecurrenceSeries, endRecurrenceSeries } from './services/recurrenceService';
 import { buildInstallmentGroup, getFollowingInstallments, MAX_INSTALLMENTS } from './utils/installments.js';
 import { DEFAULT_EXPENSE_CATS, DEFAULT_INCOME_CATS } from './constants/categories';
 import { mergeCategoryNames, getClassificationsByName, createCategoryItem, buildTransactionCategoryFields, resolveCategoryForTransaction } from './utils/categoryModel';
@@ -42,7 +42,6 @@ import ChatAssistant from './components/ChatAssistant';
 import BudgetModal from './components/modals/BudgetModal';
 import ProjectModal from './components/modals/ProjectModal';
 import DeleteProjectModal from './components/modals/DeleteProjectModal';
-import { getYearOptions } from './utils/periodWindows.js';
 import ChoiceModal from './components/modals/ChoiceModal';
 import { buildDeleteChoices, previousMonth } from './utils/deleteChoices.js';
 import TaskModal from './components/modals/TaskModal';
@@ -58,9 +57,18 @@ import FamilyModeView from './views/FamilyModeView';
 import CashFlowForecastView from './views/CashFlowForecastView';
 import PeriodComparisonView from './views/PeriodComparisonView';
 import FinancialLeaksView from './views/FinancialLeaksView';
-import { buildCashFlowForecast } from './utils/cashFlowForecast.js';
-import { comparePeriods, getPeriodPreset } from './utils/periodComparison.js';
-import { detectFinancialLeaks, buildLeakReport } from './utils/financialLeakDetector.js';
+import TransactionListView from './views/TransactionListView';
+import CategoriesView from './views/CategoriesView';
+import AnalysisExtras from './components/AnalysisExtras';
+import Notices from './components/ui/Notices';
+import { useHashRoute } from './router/useHashRoute.js';
+import { resolveRoute, findRoute, isVisible } from './router/routes.js';
+import { getCapabilities } from './utils/permissions.js';
+import { THEME_KEY, normalizeThemePref, resolveTheme, applyTheme } from './utils/theme.js';
+import { notify, notifyError } from './utils/notify.js';
+import { shouldResetSession, resetSession } from './utils/sessionReset.js';
+import { passwordChangeError, MIN_NEW_PASSWORD, canSubmitPasswordChange } from './utils/passwordChange.js';
+import { createSubmitLock } from './utils/submitLock.js';
 import { logActivity, ACTIVITY_TYPES, canLogActivity } from './utils/activityLog.js';
 import { DEFAULT_FAMILY_CONFIG } from './constants/projectTypes.js';
 import {
@@ -69,6 +77,7 @@ import {
   addTransactionsToCache,
   updateTransactionInCache,
   removeTransactionsFromCache,
+  invalidateScopeCache,
 } from './utils/dataCache.js';
 import { loadTransactionsForScope, loadTransactionsForImportWindow } from './utils/transactionLoader.js';
 
@@ -78,7 +87,11 @@ const FirestoreUsageDebugPanel = import.meta.env.DEV
 
 function App() {
   // --------- STATE: THEME ---------
-  const [theme, setTheme] = useState(() => localStorage.getItem('finance_theme') || 'dark');
+  const [themePref, setThemePref] = useState(() => normalizeThemePref(localStorage.getItem(THEME_KEY)));
+  const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches);
+  const theme = resolveTheme(themePref, systemDark);
+  // chartTheme (below) reads CSS variables, so the attribute must be applied before it is computed.
+  applyTheme(theme);
 
   // --------- STATE: AUTH ---------
   const [users, setUsers] = useState([]); // Will be populated for admins
@@ -86,6 +99,8 @@ function App() {
   const [editingValue, setEditingValue] = useState('');
   const [resetSentId, setResetSentId] = useState(null); // uid com feedback inline
   const [adminOwnPassInput, setAdminOwnPassInput] = useState('');
+  const [adminOwnCurrentInput, setAdminOwnCurrentInput] = useState('');
+  const [adminOwnConfirmInput, setAdminOwnConfirmInput] = useState('');
   const [adminOwnPassVisible, setAdminOwnPassVisible] = useState(false);
   const [adminOwnPassMsg, setAdminOwnPassMsg] = useState('');
   const [currentUser, setCurrentUser] = useState(null);
@@ -122,7 +137,6 @@ function App() {
 
   // --------- STATE: CUSTOM CATEGORIES ---------
   const [customCategories, setCustomCategories] = useState({ expense: [], income: [], classifications: {}, classificationsById: {} });
-  const [showCatManager, setShowCatManager] = useState(false);
   const [newCatName, setNewCatName]  = useState('');
   const [newCatType, setNewCatType]  = useState('expense');
   const [newCatClassification, setNewCatClassification] = useState('wants');
@@ -142,17 +156,16 @@ function App() {
       balance: get('--chart-balance'),
       income: get('--chart-income'),
       expense: get('--chart-expense'),
-      tooltipBg: get('--chart-tooltip-bg'),
-      tooltipBorder: get('--chart-tooltip-border'),
+      tooltipBg: get('--surface-elevated'),
+      tooltipBorder: get('--line'),
       grid: get('--chart-grid'),
-      labelLine: get('--chart-label-line'),
+      labelLine: get('--chart-grid'),
       palette: [
         get('--chart-1'),
         get('--chart-2'),
         get('--chart-3'),
         get('--chart-4'),
         get('--chart-5'),
-        get('--chart-6'),
       ],
     };
   }, [theme]);
@@ -161,12 +174,11 @@ function App() {
     backgroundColor: chartTheme.tooltipBg,
     border: `1px solid ${chartTheme.tooltipBorder}`,
     borderRadius: 8,
-    fontSize: 11,
+    fontSize: 12,
   };
 
   // --------- STATE: BUDGETS & GOALS ---------
   const [budgets, setBudgets] = useState({ ...EMPTY_BUDGETS });
-  const [budgetModalOpen, setBudgetModalOpen] = useState(false);
   const [activeBudgetCat, setActiveBudgetCat] = useState('');
   const [budgetInputValue, setBudgetInputValue] = useState('');
 
@@ -177,15 +189,27 @@ function App() {
   const [newCardClosingDay, setNewCardClosingDay] = useState(5);
   const [newCardDueDay, setNewCardDueDay] = useState(10);
   const [cardSavingActive, setCardSavingActive] = useState(false);
-  const [budgetsSubTab, setBudgetsSubTab] = useState('categories'); // 'categories' or 'cards'
   const [paymentMethod, setPaymentMethod] = useState('avulsa'); // 'avulsa' or 'card'
   const [selectedCardId, setSelectedCardId] = useState('');
 
-  // --------- STATE: UI NAVIGATION & FILTERS ---------
-  const [currentView, setCurrentView] = useState('hub');
-  const [showTransactionDrawer, setShowTransactionDrawer] = useState(false);
-  const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth() + 1);
-  const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
+  // --------- NAVIGATION: hash route + one layer (see router/useHashRoute.js) ---------
+  const { path, period, layer, openLayer, closeLayer, navigate, goBack } = useHashRoute();
+  const selectedMonth = period?.month ?? new Date().getMonth() + 1;
+  const selectedYear = period?.year ?? new Date().getFullYear();
+  const [formError, setFormError] = useState('');
+  const [txSaving, setTxSaving] = useState(false);
+  const lockRef = useRef(null);
+  lockRef.current ??= createSubmitLock();
+  // Second click or Enter while saving is ignored; preventDefault must happen even then.
+  const once = (key, task) => (...args) => {
+    args[0]?.preventDefault?.();
+    const id = typeof key === 'function' ? key(...args) : key;
+    return lockRef.current(id, () => task(...args));
+  };
+  const [projectsReady, setProjectsReady] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [slowLoad, setSlowLoad] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
 
   // --------- STATE: PROJECTS / TABS ---------
   const [projects, setProjects] = useState([]);
@@ -214,7 +238,6 @@ function App() {
   // --------- STATE: TASKS (Tarefas pendentes por projeto) ---------
   const [tasks, setTasks] = useState([]);
   const [tasksLoading, setTasksLoading] = useState(false);
-  const [showTaskModal, setShowTaskModal] = useState(false);
   const [taskEditId, setTaskEditId] = useState(null); // null = nova tarefa
   const [taskTitleInput, setTaskTitleInput] = useState('');
   const [taskTypeInput, setTaskTypeInput] = useState('tarefa'); // 'tarefa' | 'despesa'
@@ -225,7 +248,6 @@ function App() {
   const [taskSaving, setTaskSaving] = useState(false);
   const [taskCommentInput, setTaskCommentInput] = useState('');
   const [taskCommentSaving, setTaskCommentSaving] = useState(false);
-  const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [taskToPay, setTaskToPay] = useState(null);
   const [paymentAmountInput, setPaymentAmountInput] = useState('');
   const [paymentMode, setPaymentMode] = useState('valor'); // 'valor' | 'parcelas'
@@ -237,54 +259,34 @@ function App() {
   // Notifications & invites
   const [notifications, setNotifications] = useState([]);
   const [invites, setInvites] = useState([]);
-  const [showNotificationsPanel, setShowNotificationsPanel] = useState(false);
   const [inviteEmailInput, setInviteEmailInput] = useState('');
   const [inviteRoleInput, setInviteRoleInput] = useState('view');
   const [inviteSending, setInviteSending] = useState(false);
 
-  // --------- STATE: DROPDOWNS / MENU POPUPS ---------
-  const [showProjectDropdown, setShowProjectDropdown] = useState(false);
-  const [showProfilePopover, setShowProfilePopover] = useState(false);
-
   // --------- EFFECTS ---------
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('finance_theme', theme);
-  }, [theme]);
-  const toggleTheme = () => setTheme(prev => prev === 'dark' ? 'light' : 'dark');
-
-  // Handle click outside dropdowns and popovers
-  useEffect(() => {
-    const handleOutsideClick = (e) => {
-      const selector = document.querySelector('.project-selector-container');
-      const mobileBtn = document.querySelector('.mobile-project-btn');
-      const mobileDropdown = document.querySelector('.project-selector-dropdown.mobile-dropdown');
-      
-      if (showProjectDropdown && 
-          (!selector || !selector.contains(e.target)) && 
-          (!mobileBtn || !mobileBtn.contains(e.target)) &&
-          (!mobileDropdown || !mobileDropdown.contains(e.target))) {
-        setShowProjectDropdown(false);
-      }
-
-      const footer = document.querySelector('.sidebar-footer');
-      const mobileAvatar = document.querySelector('.mobile-profile-avatar');
-      const mobileProfileDropdown = document.querySelector('.profile-popover.mobile-dropdown');
-      if (showProfilePopover && 
-          (!footer || !footer.contains(e.target)) && 
-          (!mobileAvatar || !mobileAvatar.contains(e.target)) &&
-          (!mobileProfileDropdown || !mobileProfileDropdown.contains(e.target))) {
-        setShowProfilePopover(false);
-      }
-    };
-
-    document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, [showProjectDropdown, showProfilePopover]);
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = (e) => setSystemDark(e.matches);
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, []);
+  useEffect(() => { localStorage.setItem(THEME_KEY, themePref); }, [themePref]);
+  const toggleTheme = () => setThemePref(theme === 'dark' ? 'light' : 'dark');
 
   // Firebase Auth Observer
+  const sessionUidRef = useRef(null);
+  const authInFlightRef = useRef(false);
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      // Logout or account swap: reload so nothing from the previous user stays in this tab.
+      if (shouldResetSession(sessionUidRef.current, user?.uid ?? null, authInFlightRef.current)) {
+        sessionUidRef.current = null;
+        setAuthLoading(true);
+        setCurrentUser(null);
+        resetSession();
+        return;
+      }
+      sessionUidRef.current = user?.uid ?? null;
       if (user) {
         // Here we could re-fetch full custom data if needed, or rely on login payload.
         // For simplicity, we just set true unless they log in via the full service first.
@@ -323,7 +325,17 @@ function App() {
   // Fetch user projects
   useEffect(() => {
     if (currentUser) {
-      getUserProjects(currentUser.uid).then(setProjects).catch(console.error);
+      getUserProjects(currentUser.uid)
+        .then((list) => {
+          setProjects(list);
+          // Keeps the active project across a reload (never in the URL, D2).
+          const saved = sessionStorage.getItem('karonte_project_' + currentUser.uid);
+          if (saved && list.some((p) => p.id === saved)) setActiveProjectId(saved);
+        })
+        .catch((err) => { console.error(err); notifyError('Não foi possível carregar os projetos. Recarregue o app.'); })
+        .finally(() => setProjectsReady(true));
+    } else {
+      setProjectsReady(false);
     }
   }, [currentUser]);
 
@@ -407,6 +419,7 @@ function App() {
     const fetchData = async () => {
        if (!currentUser) return;
        setDataLoading(true);
+       setLoadError(false);
        try {
          let budgetOwnerId = currentUser.uid;
          const activeProject = activeProjectId
@@ -438,12 +451,19 @@ function App() {
          }
        } catch (error) {
          console.error("Error fetching data:", error);
+         setLoadError(true);
        } finally {
          setDataLoading(false);
        }
     };
     fetchData();
-  }, [currentUser?.uid, currentUser?.role, activeProjectId, projects]);
+  }, [currentUser?.uid, currentUser?.role, activeProjectId, projects, reloadKey]);
+
+  useEffect(() => {
+    if (!dataLoading) { setSlowLoad(false); return undefined; }
+    const timer = setTimeout(() => setSlowLoad(true), 10000);
+    return () => clearTimeout(timer);
+  }, [dataLoading]);
 
   // RECURRING TRANSACTIONS: grava os clones que faltam (até o mês atual, mesmo em dia futuro).
   // IDs determinísticos {raizId}_{AAAA-MM}: rodar de novo (recarga, outra aba) não duplica.
@@ -488,6 +508,7 @@ function App() {
       return;
     }
 
+    authInFlightRef.current = true;
     try {
       if (authMode === 'login') {
          await login(authEmail, authPassword);
@@ -500,6 +521,9 @@ function App() {
     } catch (error) {
        console.error(error.message);
        setAuthError(getAuthErrorMessage(error, authMode));
+       sessionUidRef.current = auth.currentUser?.uid ?? null;
+    } finally {
+      authInFlightRef.current = false;
     }
   };
 
@@ -543,14 +567,19 @@ function App() {
 
   const handleChangeOwnPassword = async (e) => {
     e.preventDefault();
-    if (!adminOwnPassInput.trim()) return;
+    if (!canSubmitPasswordChange(adminOwnCurrentInput, adminOwnPassInput, adminOwnConfirmInput)) {
+      setAdminOwnPassMsg(`Informe a senha atual e repita a nova, com pelo menos ${MIN_NEW_PASSWORD} caracteres.`);
+      return;
+    }
     try {
-      await changeOwnPassword(auth.currentUser, adminOwnPassInput);
+      await changePasswordWithCurrent(auth.currentUser, adminOwnCurrentInput, adminOwnPassInput);
       setAdminOwnPassMsg('Senha alterada com sucesso!');
+      setAdminOwnCurrentInput('');
       setAdminOwnPassInput('');
+      setAdminOwnConfirmInput('');
       setTimeout(() => { setAdminOwnPassMsg(''); setAdminOwnPassVisible(false); }, 3000);
     } catch (err) {
-      setAdminOwnPassMsg('Erro ao mudar senha. Tente relogar.');
+      setAdminOwnPassMsg(passwordChangeError(err));
     }
   };
 
@@ -582,7 +611,7 @@ function App() {
     setInstallmentCurrent('1');
     setPaymentMethod('avulsa');
     setSelectedCardId('');
-    setShowCatManager(false);
+    setFormError('');
     const now = new Date();
     const isCurrentPeriod = selectedMonth === now.getMonth() + 1 && selectedYear === now.getFullYear();
     const dateRef = isCurrentPeriod ? now : new Date(selectedYear, selectedMonth - 1, 1, 12, 0, 0);
@@ -590,7 +619,7 @@ function App() {
   };
 
   const closeTransactionDrawer = () => {
-    setShowTransactionDrawer(false);
+    closeLayer();
     resetTransactionForm();
   };
 
@@ -608,23 +637,25 @@ function App() {
     setPaymentMethod(tx.paymentMethod || 'avulsa');
     setSelectedCardId(tx.cardId || '');
     setTransactionDate(toTransactionDateInput(tx.date));
-    setShowCatManager(false);
-    setShowTransactionDrawer(true);
+    setFormError('');
+    openLayer('tx');
   };
 
   const handleSaveTransaction = async (e) => {
     e.preventDefault();
     if (!description || !amount || !category) return;
+    setFormError('');
+    if (!caps.canEditTransactions) return;
     
     const numericAmount = parseFloat(amount.replace(/\./g, '').replace(',', '.'));
     if (isNaN(numericAmount) || numericAmount <= 0) {
-      alert('Informe um valor maior que zero.');
+      setFormError('Informe um valor maior que zero.');
       return;
     }
 
     if (type === 'expense' && paymentMethod === 'card') {
       if (!selectedCardId) {
-        alert('Por favor, selecione um cartão de crédito.');
+        setFormError('Selecione um cartão de crédito.');
         return;
       }
     }
@@ -633,15 +664,15 @@ function App() {
       const total = parseInt(installmentTotal, 10) || 0;
       const current = parseInt(installmentCurrent, 10) || 0;
       if (total < 2) {
-        alert('Informe pelo menos 2 parcelas.');
+        setFormError('Informe pelo menos 2 parcelas.');
         return;
       }
       if (total > MAX_INSTALLMENTS) {
-        alert(`O máximo é de ${MAX_INSTALLMENTS} parcelas.`);
+        setFormError(`O máximo é de ${MAX_INSTALLMENTS} parcelas.`);
         return;
       }
       if (current < 1 || current > total) {
-        alert('A parcela atual deve estar entre 1 e o total de parcelas.');
+        setFormError('A parcela atual deve estar entre 1 e o total de parcelas.');
         return;
       }
     }
@@ -751,7 +782,7 @@ function App() {
       closeTransactionDrawer();
     } catch(err) { 
       console.error('Erro ao salvar transação:', err);
-      alert('Erro ao salvar transação.'); 
+      setFormError('Não foi possível salvar o lançamento. Verifique a conexão e tente de novo.'); 
     }
   };
 
@@ -934,7 +965,7 @@ function App() {
       setNewProjectName('');
       setNewProjectType('default');
       setActiveProjectId(proj.id);
-    } catch (err) { alert('Erro ao criar projeto.'); }
+    } catch (err) { notifyError('Não foi possível criar o projeto. Tente de novo.'); }
   };
 
   const handleConfirmDeleteProject = async () => {
@@ -943,9 +974,9 @@ function App() {
       await deleteProject(projectToDelete.id);
       setProjects(prev => prev.filter(p => p.id !== projectToDelete.id));
       if (activeProjectId === projectToDelete.id) setActiveProjectId(null);
-      if (projectSettingsId === projectToDelete.id) { setProjectSettingsId(null); setCurrentView('hub'); }
+      if (activeProjectId === projectToDelete.id) navigate('/inicio', { replace: true });
       setProjectToDelete(null);
-    } catch (err) { alert('Erro ao excluir projeto.'); }
+    } catch (err) { notifyError('Não foi possível excluir o projeto. Tente de novo.'); }
   };
 
   const openTaskModal = (task = null) => {
@@ -963,11 +994,11 @@ function App() {
     setTaskParcelaValueInput(parcelaValue > 0 ? formatMoney(parcelaValue) : '');
     setTaskParcelasPaidInput(parcelasPagas > 0 ? String(parcelasPagas) : '');
     setTaskCommentInput('');
-    setShowTaskModal(true);
+    openLayer('task');
   };
 
   const closeTaskModal = () => {
-    setShowTaskModal(false);
+    closeLayer();
     setTaskTitleInput('');
     setTaskEditId(null);
     setTaskTypeInput('tarefa');
@@ -983,7 +1014,7 @@ function App() {
     setPaymentAmountInput('');
     setPaymentParcelasInput('');
     setPaymentMode('valor');
-    setShowPaymentModal(true);
+    openLayer('payment');
   };
 
   const handleAddPayment = async () => {
@@ -1014,7 +1045,7 @@ function App() {
       closePaymentModal();
     } catch (err) {
       console.error('Erro ao registrar pagamento:', err);
-      alert('Erro ao registrar pagamento.');
+      notifyError('Não foi possível registrar o pagamento. Tente de novo.');
     } finally {
       setPaymentSaving(false);
     }
@@ -1039,7 +1070,7 @@ function App() {
       setTaskCommentInput('');
     } catch (err) {
       console.error('Erro ao adicionar comentário:', err);
-      alert('Erro ao adicionar comentário.');
+      notifyError('Não foi possível enviar o comentário. Tente de novo.');
     } finally {
       setTaskCommentSaving(false);
     }
@@ -1104,20 +1135,21 @@ function App() {
       closeTaskModal();
     } catch (err) {
       console.error('Erro ao salvar tarefa:', err);
-      alert('Erro ao salvar tarefa. Verifique as permissões do Firestore (coleção "tasks").');
+      notifyError('Não foi possível salvar a tarefa. Verifique a conexão e o seu papel no projeto.');
     } finally {
       setTaskSaving(false);
     }
   };
 
   const handleToggleTaskComplete = async (task) => {
+    if (!caps.canEditTasks) return;
     try {
       await updateTask(task.id, { completed: !task.completed });
       setTasks(prev => prev.map(t => t.id === task.id ? { ...t, completed: !t.completed } : t));
       if (!task.completed) {
         recordActivityRef.current(ACTIVITY_TYPES.TASK_COMPLETED, task.id, { title: task.title });
       }
-    } catch (err) { alert('Erro ao atualizar tarefa.'); }
+    } catch (err) { notifyError('Não foi possível atualizar a tarefa. Tente de novo.'); }
   };
 
   const handleDeleteTask = async (taskId) => {
@@ -1127,7 +1159,7 @@ function App() {
       await deleteTask(taskId);
       setTasks(prev => prev.filter(t => t.id !== taskId));
       recordActivityRef.current(ACTIVITY_TYPES.TASK_DELETED, taskId, { title: task?.title });
-    } catch (err) { alert('Erro ao excluir tarefa.'); }
+    } catch (err) { notifyError('Não foi possível excluir a tarefa. Tente de novo.'); }
   };
 
   const handleAcceptInvite = async (invite) => {
@@ -1136,14 +1168,15 @@ function App() {
       const list = await getUserProjects(currentUser.uid);
       setProjects(list);
       setInvites(prev => prev.filter(i => i.id !== invite.id));
-      setShowNotificationsPanel(false);
+      closeLayer();
       setActiveProjectId(invite.projectId);
+      notify(`Você entrou no projeto ${invite.projectName || ''}.`);
       recordActivityRef.current(ACTIVITY_TYPES.INVITE_ACCEPTED, invite.projectId, {
         projectName: invite.projectName,
       }, invite.projectId, invite.role);
       recordActivityRef.current(ACTIVITY_TYPES.COLLABORATOR_JOINED, invite.projectId, {}, invite.projectId, invite.role);
     } catch (err) {
-      alert(err.message || 'Erro ao aceitar convite.');
+      notifyError('Não foi possível aceitar o convite. Peça um convite novo ao dono do projeto.');
     }
   };
 
@@ -1152,15 +1185,17 @@ function App() {
     try {
       await rejectInvite(inviteId);
       setInvites(prev => prev.filter(i => i.id !== inviteId));
+      notify('Convite recusado.');
       recordActivityRef.current(ACTIVITY_TYPES.INVITE_REJECTED, invite?.projectId || inviteId, {
         projectName: invite?.projectName,
       }, invite?.projectId || null);
     } catch (err) {
-      alert(err.message || 'Erro ao rejeitar.');
+      notifyError('Não foi possível recusar o convite. Tente de novo.');
     }
   };
 
   const handleDelete = async (id) => {
+     if (!caps.canDelete) return;
      const tx = transactions.find((t) => t.id === id);
      const choice = await askChoice(buildDeleteChoices(tx, transactions));
      if (!choice) return;
@@ -1223,7 +1258,7 @@ function App() {
        });
      } catch (err) { 
        console.error(err);
-       alert('Erro ao deletar');
+       notifyError('Não foi possível excluir o lançamento. Tente de novo.');
      }
   };
 
@@ -1235,6 +1270,7 @@ function App() {
     projects,
     currentUserId: currentUser?.uid,
   });
+  const caps = getCapabilities({ hasProject: Boolean(activeProjectId), role: activeProjectRole });
 
   const recordActivityRef = useRef(() => {});
 
@@ -1261,6 +1297,8 @@ function App() {
     }).catch(console.error);
   };
 
+  const openNewTransaction = () => { resetTransactionForm(); openLayer('tx'); };
+
   const openTransactionDrawerForDate = (dateOrTx) => {
     if (dateOrTx?.id) {
       openTransactionForEdit(dateOrTx);
@@ -1269,28 +1307,20 @@ function App() {
     resetTransactionForm();
     if (dateOrTx instanceof Date) {
       setTransactionDate(toTransactionDateInput(dateOrTx.toISOString()));
-      setSelectedMonth(dateOrTx.getMonth() + 1);
-      setSelectedYear(dateOrTx.getFullYear());
     } else if (dateOrTx && typeof dateOrTx === 'object') {
       const raw = dateOrTx.date || dateOrTx.createdAt;
       if (raw) {
         const d = new Date(raw);
         if (!Number.isNaN(d.getTime())) {
           setTransactionDate(toTransactionDateInput(d.toISOString()));
-          setSelectedMonth(d.getMonth() + 1);
-          setSelectedYear(d.getFullYear());
         }
       }
     }
-    setShowTransactionDrawer(true);
+    openLayer('tx');
   };
 
-  const openCardDetails = () => {
-    setCurrentView('budgets');
-    setBudgetsSubTab('cards');
-  };
+  const openCardDetails = () => navigate('/planejar/cartoes');
 
-  const canEditSubscriptions = !activeProjectId || canDeleteInProject;
   const isFamilyProject = activeProject?.projectType === 'family';
 
   const categoryOwnerId = useMemo(
@@ -1298,7 +1328,16 @@ function App() {
     [activeProject, currentUser]
   );
 
-  const canEditCategories = !activeProjectId || canManageProject;
+  const canEditCategories = caps.canEditCategories;
+
+  // --------- ROUTE RESOLUTION ---------
+  const routeContext = {
+    hasProject: Boolean(activeProjectId),
+    isFamily: isFamilyProject,
+    canAdd: caps.canAdd,
+    canEditCategories,
+  };
+  const { route, redirect, unavailable } = resolveRoute(path, routeContext);
 
   const {
     filteredTransactions,
@@ -1307,8 +1346,6 @@ function App() {
     balance,
     categoryStats,
     monthlyEvolutionData,
-    totalBudgetLimit,
-    budgetStats,
     ruleStats,
     calculateForecast,
   } = useFinanceDerived({
@@ -1328,38 +1365,6 @@ function App() {
 
   const getCardInvoiceStatsForCard = (card, transactionsList) =>
     getCardInvoiceStats(card, transactionsList, selectedMonth, selectedYear);
-
-  const hubAnalytics = useMemo(() => {
-    const cashFlow = buildCashFlowForecast({
-      transactions,
-      creditCards,
-      monthsAhead: 3,
-    });
-    const comparisonPreset = getPeriodPreset('month_vs_previous', new Date(selectedYear, selectedMonth - 1, 15));
-    const comparison = comparePeriods({
-      transactions,
-      periodA: comparisonPreset.periodA,
-      periodB: comparisonPreset.periodB,
-      budgets,
-      expenseCategories,
-      customCategories,
-      creditCards,
-      tasks,
-    });
-    const leaks = buildLeakReport(detectFinancialLeaks({
-      transactions,
-      month: selectedMonth,
-      year: selectedYear,
-      referenceDate: new Date(selectedYear, selectedMonth - 1, 15),
-    }));
-    return {
-      nextBalance: cashFlow.months[0]?.projectedBalance ?? 0,
-      nextMonthLabel: cashFlow.months[0]?.label ?? '',
-      incomeChangePct: comparison.summary.income.percent,
-      expenseChangePct: comparison.summary.expense.percent,
-      topLeak: leaks.biggestIncrease,
-    };
-  }, [transactions, creditCards, budgets, expenseCategories, customCategories, tasks, selectedMonth, selectedYear]);
 
   const handleTaskMoneyInput = (e, setter) => {
     let value = e.target.value.replace(/\D/g, '');
@@ -1386,31 +1391,21 @@ function App() {
     link.click();
   };
 
-  const getCatFill = (index, catName) => {
-    if (catName === 'Moradia') return 'var(--cat-moradia-fill)';
-    if (catName === 'Alimentação') return 'var(--cat-alimentacao-fill)';
-    if (catName === 'Lazer') return 'var(--cat-lazer-fill)';
-    return chartTheme.palette[index % chartTheme.palette.length];
-  };
-
-  const getCatTrack = (catName) => {
-    if (catName === 'Moradia') return 'var(--cat-moradia-track)';
-    if (catName === 'Alimentação') return 'var(--cat-alimentacao-track)';
-    if (catName === 'Lazer') return 'var(--cat-lazer-track)';
-    return 'var(--border-medium)';
-  };
+  const getCatFill = (index) => chartTheme.palette[index % chartTheme.palette.length];
+  const getCatTrack = () => 'var(--track)';
   // --------- HELPERS ---------
   const handleBudgetChange = (catName) => {
+    if (!caps.canEditBudgets) return;
     const currentLimit = getBudgetLimitByName(budgets, catName);
     setActiveBudgetCat(catName);
     setBudgetInputValue(currentLimit > 0 ? currentLimit.toString() : '');
-    setBudgetModalOpen(true);
+    openLayer('budget');
   };
 
   const handleConfirmBudget = async () => {
     const num = parseFloat(budgetInputValue.replace(',', '.'));
     if (isNaN(num) && budgetInputValue !== '') {
-       alert('Por favor, insira um número válido.');
+       notifyError('Digite um número válido para o limite.');
        return;
     }
     
@@ -1422,12 +1417,12 @@ function App() {
        const budgetOwnerId = activeProject?.userId ?? currentUser?.uid;
        await saveUserBudgets(newBudgets, activeProjectId, budgetOwnerId);
        setBudgets(newBudgets);
-       setBudgetModalOpen(false);
+       closeLayer();
        recordActivityRef.current(ACTIVITY_TYPES.BUDGET_UPDATED, categoryId, {
          categoryName: activeBudgetCat,
          amount: finalVal,
        });
-    } catch(err) { alert('Erro ao salvar orçamento.')}
+    } catch(err) { notifyError('Não foi possível salvar o limite. Tente de novo.');}
   };
 
   // --------- AI MONTHLY INSIGHTS LOGIC ---------
@@ -1466,18 +1461,18 @@ function App() {
     
     // Fallback if no data
     if (ctx.income === 0 && ctx.expense === 0) {
-      return `Ainda não tenho dados suficientes para o mês de ${month}/${year}. Assim que você registrar suas primeiras movimentações, poderei gerar um resumo inteligente para você! 📊`;
+      return `Ainda não tenho dados suficientes para o mês de ${month}/${year}. Assim que você registrar suas primeiras movimentações, poderei gerar um resumo inteligente para você!`;
     }
 
     // 3. Simulate IA response (Karonte Voice)
     // Here we could call a real LLM API, but we'll use a template that mimics the requested tone
-    const insight = `Seu resumo de ${month}/${year} chegou! ✨
+    const insight = `Seu resumo de ${month}/${year} chegou.
 
-💰 Você teve R$ ${formatMoney(ctx.income)} em entradas e R$ ${formatMoney(ctx.expense)} em saídas, fechando o mês com um saldo de R$ ${formatMoney(ctx.balance)}. 
+Você teve R$ ${formatMoney(ctx.income)} em entradas e R$ ${formatMoney(ctx.expense)} em saídas, fechando o mês com um saldo de R$ ${formatMoney(ctx.balance)}. 
 
-🔍 Notei que seu maior foco de gastos foi em **${ctx.topCategory}**. Se esse valor estiver dentro do planejado, ótimo! Caso contrário, que tal colocar um limite nessa categoria para o próximo mês?
+Notei que seu maior foco de gastos foi em **${ctx.topCategory}**. Se esse valor estiver dentro do planejado, ótimo! Caso contrário, que tal colocar um limite nessa categoria para o próximo mês?
 
-🚀 Continue assim! Manter a constância é o segredo para sua liberdade financeira. No que mais posso te ajudar hoje?`;
+Continue assim! Manter a constância é o segredo para sua liberdade financeira. No que mais posso te ajudar hoje?`;
 
     // 4. Save to Cache
     await saveInsightToCache(currentUser.uid, month, year, insight, activeProjectId);
@@ -1490,12 +1485,12 @@ function App() {
     const name = newCatName.trim();
     if (!name || !currentUser) return;
     if (!canEditCategories) {
-      alert('Apenas o dono do projeto pode alterar categorias compartilhadas.');
+      notifyError('Só o dono do projeto pode alterar categorias.');
       return;
     }
     const allForType = newCatType === 'expense' ? expenseCategories : incomeCategories;
     if (allForType.map(c => c.toLowerCase()).includes(name.toLowerCase())) {
-      alert('Esta categoria já existe.');
+      notifyError('Esta categoria já existe.');
       return;
     }
     const updated = {
@@ -1516,9 +1511,8 @@ function App() {
       await saveUserCategories(categoryOwnerId, updated);
       setCustomCategories(updated);
       setNewCatName('');
-      setShowCatManager(false);
     } catch (err) {
-      alert('Erro ao salvar categoria.');
+      notifyError('Não foi possível salvar a categoria. Tente de novo.');
     } finally {
       setCatSaving(false);
     }
@@ -1527,7 +1521,7 @@ function App() {
   const handleRemoveCustomCategory = async (catName) => {
     if (!currentUser) return;
     if (!canEditCategories) {
-      alert('Apenas o dono do projeto pode alterar categorias compartilhadas.');
+      notifyError('Só o dono do projeto pode alterar categorias.');
       return;
     }
     const updatedClassifications = { ...customCategories.classifications };
@@ -1548,7 +1542,7 @@ function App() {
       await saveUserCategories(categoryOwnerId, updated);
       setCustomCategories(updated);
     } catch(err) {
-      alert('Erro ao remover categoria.');
+      notifyError('Não foi possível remover a categoria. Tente de novo.');
     }
   };
 
@@ -1556,18 +1550,18 @@ function App() {
   const handleCreateCreditCard = async (e) => {
     e.preventDefault();
     const name = newCardName.trim();
-    if (!name || !currentUser) return;
+    if (!name || !currentUser || !caps.canEditBudgets) return;
     
     const limitNum = parseFloat(newCardLimit.replace(/\./g, '').replace(',', '.'));
     if (isNaN(limitNum) || limitNum <= 0) {
-      alert('Por favor, insira um limite válido maior que zero.');
+      notifyError('Informe um limite maior que zero.');
       return;
     }
 
     const closingDayNum = parseInt(newCardClosingDay, 10);
     const dueDayNum = parseInt(newCardDueDay, 10);
     if (closingDayNum < 1 || closingDayNum > 31 || dueDayNum < 1 || dueDayNum > 31) {
-      alert('Dias de fechamento e vencimento devem ser entre 1 e 31.');
+      notifyError('Fechamento e vencimento devem ser dias entre 1 e 31.');
       return;
     }
 
@@ -1587,14 +1581,14 @@ function App() {
       setNewCardDueDay(10);
     } catch (err) {
       console.error('Erro ao salvar cartão:', err);
-      alert('Erro ao cadastrar cartão de crédito.');
+      notifyError('Não foi possível cadastrar o cartão. Tente de novo.');
     } finally {
       setCardSavingActive(false);
     }
   };
 
   const handleDeleteCreditCard = async (cardId) => {
-    if (!currentUser) return;
+    if (!currentUser || !caps.canEditBudgets) return;
     const card = creditCards.find((c) => c.id === cardId);
     if (!window.confirm('Tem certeza de que deseja remover este cartão? As despesas associadas a ele continuarão existindo, mas perderão a associação com o cartão.')) {
       return;
@@ -1606,7 +1600,7 @@ function App() {
       recordActivityRef.current(ACTIVITY_TYPES.CARD_DELETED, cardId, { name: card?.name });
     } catch (err) {
       console.error('Erro ao deletar cartão:', err);
-      alert('Erro ao excluir cartão de crédito.');
+      notifyError('Não foi possível excluir o cartão. Tente de novo.');
     }
   };
 
@@ -1666,10 +1660,102 @@ function App() {
   }, [currentUser, transactions.length, dataLoading, generateMonthlyInsight, pushBotMessage]);
 
   const closePaymentModal = () => {
-    setShowPaymentModal(false);
+    closeLayer();
     setTaskToPay(null);
     setPaymentAmountInput('');
     setPaymentParcelasInput('');
+  };
+
+  // Unknown or unavailable route: replace the URL, warn when it exists but is not allowed here.
+  useEffect(() => {
+    if (!currentUser || currentUser.role === 'admin' || !projectsReady || !redirect) return;
+    const saved = sessionStorage.getItem('karonte_project_' + currentUser.uid);
+    if (saved && !activeProjectId && projects.some((p) => p.id === saved)) return; // still restoring
+    navigate(route.path, { replace: true });
+    if (unavailable) notify('Esta tela não está disponível neste projeto.');
+  }, [currentUser, projectsReady, redirect, unavailable, route.path, activeProjectId, projects, navigate]);
+
+  // Removed from the active project (or project deleted elsewhere): back to Pessoal.
+  const lastProjectName = useRef('');
+  useEffect(() => {
+    if (!projectsReady || !activeProjectId) return;
+    if (activeProject) { lastProjectName.current = activeProject.name; return; }
+    setActiveProjectId(null);
+    navigate('/inicio', { replace: true });
+    notify('Você não tem mais acesso a ' + (lastProjectName.current || 'este projeto') + '.');
+  }, [projectsReady, activeProjectId, activeProject, navigate]);
+
+  // Each screen change (and opening the selector) re-reads the list, so role changes and removals show up.
+  const selectorOpen = layer === 'projects';
+  useEffect(() => {
+    if (!currentUser?.uid || currentUser.role === 'admin') return;
+    getUserProjects(currentUser.uid)
+      .then((list) => setProjects((prev) => (JSON.stringify(prev) === JSON.stringify(list) ? prev : list)))
+      .catch(console.error);
+  }, [path, selectorOpen, currentUser?.uid, currentUser?.role]);
+
+  const { setChatOpen } = chatAssistant;
+  useEffect(() => { setChatOpen(layer === 'assistant'); }, [layer, setChatOpen]);
+
+  // Remembers the active project for this tab only (reload keeps the screen).
+  useEffect(() => {
+    if (!currentUser || !projectsReady) return;
+    const key = 'karonte_project_' + currentUser.uid;
+    if (activeProjectId) sessionStorage.setItem(key, activeProjectId);
+    else sessionStorage.removeItem(key);
+  }, [currentUser, projectsReady, activeProjectId]);
+
+  const selectProject = (id) => {
+    setActiveProjectId(id);
+    const project = projects.find((p) => p.id === id);
+    const role = id ? getProjectRole(project, currentUser.uid) : null;
+    const next = getCapabilities({ hasProject: Boolean(id), role });
+    const nextContext = {
+      hasProject: Boolean(id),
+      isFamily: project?.projectType === 'family',
+      canAdd: next.canAdd,
+      canEditCategories: next.canEditCategories,
+    };
+    const current = findRoute(path);
+    if (!current || !isVisible(current, nextContext)) navigate('/inicio', { replace: true });
+  };
+
+  // The settings screen edits the active project.
+  useEffect(() => {
+    if (route.view !== 'project' || !activeProject) return;
+    setProjectSettingsId(activeProject.id);
+    setRenameProjectValue(activeProject.name || '');
+    setProjectTypeInput(activeProject.projectType || 'default');
+    setFamilyConfigInput({ ...DEFAULT_FAMILY_CONFIG, ...(activeProject.familyConfig || {}) });
+  }, [route.view, activeProject?.id]);
+
+  const handleSaveOwnUsername = async (name) => {
+    if (!name) return;
+    try {
+      await updateUsername(currentUser.uid, name);
+      setCurrentUser((prev) => ({ ...prev, username: name }));
+      notify('Nome atualizado.');
+    } catch {
+      notifyError('Não foi possível salvar o nome. Tente de novo.');
+    }
+  };
+
+  const handleChangePassword = async (currentPassword, password) => {
+    try {
+      await changePasswordWithCurrent(auth.currentUser, currentPassword, password);
+      notify('Senha alterada.');
+      return true;
+    } catch (err) {
+      notifyError(passwordChangeError(err));
+      return false;
+    }
+  };
+
+  const handleMarkAllRead = () => {
+    const unread = notifications.filter((n) => !n.read);
+    Promise.all(unread.map((n) => markNotificationRead(n.id)))
+      .then(() => setNotifications((prev) => prev.map((n) => ({ ...n, read: true }))))
+      .catch(() => notifyError('Não foi possível marcar como lidas. Tente de novo.'));
   };
 
   // ================= VIEWS =================
@@ -1688,7 +1774,7 @@ function App() {
         authPassword={authPassword}
         authConfirmPassword={authConfirmPassword}
         authError={authError}
-        onSubmit={handleAuth}
+        onSubmit={once('auth', handleAuth)}
         onFullNameChange={setAuthFullName}
         onUsernameChange={setAuthUsername}
         onEmailChange={setAuthEmail}
@@ -1714,82 +1800,103 @@ function App() {
         onToggleTheme={toggleTheme}
         onToggleOwnPassForm={() => { setAdminOwnPassVisible((v) => !v); setAdminOwnPassMsg(''); }}
         onOwnPassInputChange={setAdminOwnPassInput}
-        onChangeOwnPassword={handleChangeOwnPassword}
+        adminOwnCurrentInput={adminOwnCurrentInput}
+        onOwnCurrentInputChange={setAdminOwnCurrentInput}
+        adminOwnConfirmInput={adminOwnConfirmInput}
+        onOwnConfirmInputChange={setAdminOwnConfirmInput}
+        onChangeOwnPassword={once('password', handleChangeOwnPassword)}
         onLogout={handleLogout}
         onStartEditUsername={handleStartEditUsername}
         onSaveUsername={handleSaveUsername}
         onCancelEditUsername={() => setEditingUserId(null)}
         onEditingValueChange={setEditingValue}
-        onSendPasswordReset={handleSendPasswordReset}
+        onSendPasswordReset={once((uid) => `reset:${uid}`, handleSendPasswordReset)}
         onToggleUserStatus={handleToggleUserStatus}
       />
     );
   }
 
+  const monthLabel = new Date(selectedYear, selectedMonth - 1, 1).toLocaleDateString('pt-BR', { month: 'long' });
+
+  const loading = !projectsReady || dataLoading;
+  const view = route.view;
+
   // View: USER MAIN LAYOUT
   return (
     <>
       <MainShell
-        theme={theme}
+        route={route}
+        ctx={routeContext}
+        caps={caps}
+        navigate={navigate}
+        goBack={goBack}
+        layer={layer}
+        openLayer={openLayer}
+        closeLayer={closeLayer}
+        period={{ month: selectedMonth, year: selectedYear }}
+        onPeriodChange={(next) => navigate(route.path, { period: next, replace: true })}
         currentUser={currentUser}
         projects={projects}
         activeProjectId={activeProjectId}
         activeProjectName={activeProject?.name}
-        isFamilyProject={isFamilyProject}
-        currentView={currentView}
-        canAddToProject={canAddToProject}
-        showProjectDropdown={showProjectDropdown}
-        onToggleProjectDropdown={() => setShowProjectDropdown((prev) => !prev)}
-        onSelectProject={(id) => {
-          setActiveProjectId(id);
-          setShowProjectDropdown(false);
-        }}
-        onOpenProjectSettings={(projectId) => {
-          const proj = projects.find((p) => p.id === projectId);
-          setProjectSettingsId(projectId);
-          setRenameProjectValue(proj?.name || '');
-          setProjectTypeInput(proj?.projectType || 'default');
-          setFamilyConfigInput({ ...DEFAULT_FAMILY_CONFIG, ...(proj?.familyConfig || {}) });
-          setCurrentView('projectSettings');
-          setShowProjectDropdown(false);
-        }}
-        onNewProject={() => {
-          setShowProjectModal(true);
-          setShowProjectDropdown(false);
-        }}
-        showProfilePopover={showProfilePopover}
-        onToggleProfilePopover={(value) => {
-          if (typeof value === 'boolean') setShowProfilePopover(value);
-          else setShowProfilePopover((prev) => !prev);
-        }}
-        onNavigate={setCurrentView}
-        onOpenTransactionDrawer={() => { resetTransactionForm(); setShowTransactionDrawer(true); }}
-        onLogout={handleLogout}
-        onToggleTheme={toggleTheme}
+        onSelectProject={selectProject}
+        onNewProject={() => { closeLayer(); setShowProjectModal(true); }}
+        themePref={themePref}
+        onThemeChange={setThemePref}
+        onLogout={() => { closeLayer(); handleLogout(); }}
         invites={invites}
         notifications={notifications}
-        showNotificationsPanel={showNotificationsPanel}
-        onToggleNotificationsPanel={() => setShowNotificationsPanel((prev) => !prev)}
-        onAcceptInvite={handleAcceptInvite}
-        onRejectInvite={handleRejectInvite}
-        onMarkNotificationRead={(id) => markNotificationRead(id).then(() => setNotifications((prev) => prev.map((x) => (x.id === id ? { ...x, read: true } : x))))}
-        selectedMonth={selectedMonth}
-        selectedYear={selectedYear}
-        onMonthChange={setSelectedMonth}
-        onYearChange={setSelectedYear}
-        yearOptions={getYearOptions(transactions, selectedYear)}
-        hasExportableTransactions={filteredTransactions.length > 0}
-        onExportCSV={exportToCSV}
+        onAcceptInvite={once((invite) => `invite:${invite.id}`, handleAcceptInvite)}
+        onRejectInvite={once((inviteId) => `invite:${inviteId}`, handleRejectInvite)}
+        onMarkAllRead={handleMarkAllRead}
+        onAddTransaction={openNewTransaction}
+        onOpenAssistant={() => openLayer('assistant')}
+        banner={(
+          <>
+            <EmailVerificationNotice
+              onVerified={() => getInvitesByEmail(currentUser.email).then(setInvites).catch(console.error)}
+            />
+            {loadError ? (
+              <div className="notice notice--error notice--inline" role="alert">
+                <span>Não foi possível carregar os seus dados. Verifique a conexão.</span>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setReloadKey((k) => k + 1)}>Tentar de novo</button>
+              </div>
+            ) : null}
+            {loading && slowLoad ? (
+              <div className="notice notice--info notice--inline" role="status">
+                <span>Está demorando mais que o normal.</span>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => setReloadKey((k) => k + 1)}>Tentar de novo</button>
+              </div>
+            ) : null}
+          </>
+        )}
       >
-        <EmailVerificationNotice
-          onVerified={() => getInvitesByEmail(currentUser.email).then(setInvites).catch(console.error)}
-        />
-
-        {currentView === 'userSettings' && (
-          <UserSettingsView currentUser={currentUser} onBack={() => setCurrentView('hub')} />
+        {loading && view !== 'import' ? (
+          <div className="skeleton" aria-busy="true">
+            <span className="sr-only" role="status">Carregando…</span>
+            <div /><div /><div />
+          </div>
+        ) : (<>
+        {view === 'account' && (
+          <UserSettingsView currentUser={currentUser} onSaveUsername={handleSaveOwnUsername} onChangePassword={once('password', handleChangePassword)} />
         )}
 
-        {currentView === 'projectSettings' && projectSettingsId && (
+        {view === 'categories' && (
+          <CategoriesView
+            customCategories={customCategories}
+            onRemove={once((name) => `category:${name}`, handleRemoveCustomCategory)}
+            newCatName={newCatName}
+            setNewCatName={setNewCatName}
+            newCatType={newCatType}
+            setNewCatType={setNewCatType}
+            newCatClassification={newCatClassification}
+            setNewCatClassification={setNewCatClassification}
+            onAdd={once('category', handleAddCustomCategory)}
+            saving={catSaving}
+          />
+        )}
+
+        {view === 'project' && projectSettingsId === activeProjectId && (
           <ProjectSettingsView
             project={projects.find((p) => p.id === projectSettingsId)}
             currentUser={currentUser}
@@ -1800,6 +1907,31 @@ function App() {
             inviteRoleInput={inviteRoleInput}
             inviteSending={inviteSending}
             canManageProject={canManageProject}
+            canLeaveProject={caps.canLeaveProject}
+            onLeaveProject={async () => {
+              const proj = activeProject;
+              if (!proj || !caps.canLeaveProject) return;
+              const choice = await askChoice({
+                title: 'Sair do projeto?',
+                message: `Você deixa de ver ${proj.name}. Os lançamentos que você registrou continuam no projeto. Para voltar, o dono precisa enviar um novo convite.`,
+                options: [{ id: 'leave', label: 'Sair do projeto', danger: true }],
+              });
+              if (choice !== 'leave') return;
+              try {
+                await leaveProject(proj.id);
+              } catch (err) {
+                console.error('Erro ao sair do projeto:', err);
+                notifyError('Não foi possível sair do projeto. Tente de novo.');
+                return;
+              }
+              // Nothing from the project stays cached in this tab.
+              invalidateScopeCache(getScopeKey(currentUser.uid, proj.id));
+              clearRecurringRootsCache();
+              setActiveProjectId(null);
+              navigate('/inicio', { replace: true });
+              setProjects((prev) => prev.filter((p) => p.id !== proj.id));
+              notify(`Você saiu do projeto ${proj.name}.`);
+            }}
             onRenameValueChange={setRenameProjectValue}
             onProjectTypeChange={setProjectTypeInput}
             onFamilyConfigChange={(patch) => setFamilyConfigInput((prev) => ({ ...prev, ...patch }))}
@@ -1813,9 +1945,9 @@ function App() {
               updateProject(proj.id, payload)
                 .then(() => {
                   setProjects((prev) => prev.map((p) => (p.id === proj.id ? { ...p, ...payload } : p)));
-                  alert('Tipo do projeto atualizado.');
+                  notify('Tipo do projeto atualizado.');
                 })
-                .catch(() => alert('Erro ao salvar tipo do projeto.'));
+                .catch(() => notifyError('Não foi possível salvar o tipo do projeto.'));
             }}
             onSaveName={() => {
               const proj = projects.find((p) => p.id === projectSettingsId);
@@ -1824,7 +1956,7 @@ function App() {
                 .then(() => {
                   setProjects((prev) => prev.map((p) => (p.id === proj.id ? { ...p, name: renameProjectValue.trim() } : p)));
                 })
-                .catch(() => alert('Erro ao renomear projeto.'));
+                .catch(() => notifyError('Não foi possível renomear o projeto.'));
             }}
             onSaveCollaboratorName={(uid, val) => {
               const proj = projects.find((p) => p.id === projectSettingsId);
@@ -1834,7 +1966,7 @@ function App() {
                 .then(() => {
                   setProjects((prev) => prev.map((p) => (p.id === proj.id ? { ...p, collaboratorNames: { ...(p.collaboratorNames || {}), [uid]: val } } : p)));
                 })
-                .catch(() => alert('Erro ao salvar nome do colaborador.'));
+                .catch(() => notifyError('Não foi possível salvar o nome da pessoa.'));
             }}
             onUpdateCollaboratorRole={(uid, newRole) => {
               const proj = projects.find((p) => p.id === projectSettingsId);
@@ -1844,7 +1976,7 @@ function App() {
                 .then(() => {
                   setProjects((prev) => prev.map((p) => (p.id === proj.id ? { ...p, collaboratorRoles: { ...(p.collaboratorRoles || {}), [uid]: newRole } } : p)));
                 })
-                .catch(() => alert('Erro ao atualizar permissão.'));
+                .catch(() => notifyError('Não foi possível mudar o papel.'));
             }}
             onRemoveCollaborator={(uid) => {
               const proj = projects.find((p) => p.id === projectSettingsId);
@@ -1859,69 +1991,74 @@ function App() {
                 .then(() => {
                   setProjects((prev) => prev.map((p) => (p.id === proj.id ? { ...p, collaborators: newCollabs, collaboratorRoles: restRoles, collaboratorNames: restNames } : p)));
                 })
-                .catch(() => alert('Erro ao remover colaborador.'));
+                .catch(() => notifyError('Não foi possível remover a pessoa.'));
             }}
             onInviteEmailChange={setInviteEmailInput}
             onInviteRoleChange={setInviteRoleInput}
-            onSendInvite={() => {
+            onSendInvite={once('invite', () => {
               const proj = projects.find((p) => p.id === projectSettingsId);
               if (!proj || !inviteEmailInput.trim()) return;
               const email = inviteEmailInput.trim();
               setInviteSending(true);
-              createInvite(proj.id, proj.name, email, inviteRoleInput)
+              return createInvite(proj.id, proj.name, email, inviteRoleInput)
                 .then(() => {
                   setInviteEmailInput('');
                   recordActivityRef.current(ACTIVITY_TYPES.INVITE_SENT, proj.id, {
                     toEmail: email,
                     projectName: proj.name,
                   }, proj.id);
-                  alert('Convite enviado.');
+                  notify('Convite enviado.');
                 })
-                .catch((err) => alert(err.message || 'Erro ao enviar convite.'))
+                .catch(() => notifyError('Não foi possível enviar o convite. Confira o e-mail e tente de novo.'))
                 .finally(() => setInviteSending(false));
-            }}
+            })}
             onDeleteProject={() => {
               const proj = projects.find((p) => p.id === projectSettingsId);
               if (proj) setProjectToDelete({ id: proj.id, name: proj.name });
             }}
-            onBack={() => { setProjectSettingsId(null); setCurrentView('hub'); }}
+            onBack={() => navigate('/inicio')}
           />
         )}
 
-        {currentView === 'hub' && (
+        {view === 'hub' && (
           <HubView
-            formatMoney={formatMoney}
             balance={balance}
             totalIncome={totalIncome}
             totalExpense={totalExpense}
-            totalBudgetLimit={totalBudgetLimit}
-            calculateForecast={calculateForecast}
-            categoryStats={categoryStats}
-            getCategoryBudgetInfo={getCategoryBudgetInfoForCat}
-            getCatFill={getCatFill}
-            getCatTrack={getCatTrack}
-            chartTheme={chartTheme}
-            chartTooltipStyle={chartTooltipStyle}
-            monthlyEvolutionData={monthlyEvolutionData}
-            budgetStats={budgetStats}
-            ruleStats={ruleStats}
+            monthLabel={monthLabel}
             filteredTransactions={filteredTransactions}
+            transactions={transactions}
             creditCards={creditCards}
-            canAddToProject={canAddToProject}
-            canDeleteInProject={canDeleteInProject}
-            onAddClick={() => { resetTransactionForm(); setShowTransactionDrawer(true); }}
-            onEdit={openTransactionForEdit}
-            onDelete={handleDelete}
-            selectedMonth={selectedMonth}
-            selectedYear={selectedYear}
-            isFamilyProject={isFamilyProject}
-            onOpenFamily={() => setCurrentView('family')}
-            hubAnalytics={hubAnalytics}
-            onNavigateToView={setCurrentView}
+            tasks={tasks}
+            invites={invites}
+            getCategoryBudgetInfo={getCategoryBudgetInfoForCat}
+            hasProject={Boolean(activeProjectId)}
+            activeProjectId={activeProjectId}
+            currentUserId={currentUser.uid}
+            canAdd={caps.canAdd}
+            navigate={navigate}
+            onOpen={openTransactionForEdit}
+            onAdd={openNewTransaction}
+            onOpenBell={() => openLayer('bell')}
           />
         )}
 
-        {currentView === 'cashflow' && (
+        {view === 'transactions' && (
+          <TransactionListView
+            transactions={filteredTransactions}
+            creditCards={creditCards}
+            monthLabel={monthLabel}
+            canAdd={caps.canAdd}
+            canDelete={caps.canDelete}
+            navigate={navigate}
+            onOpen={openTransactionForEdit}
+            onDelete={once((id) => `delete:${id}`, handleDelete)}
+            onAdd={openNewTransaction}
+            onExportCSV={exportToCSV}
+          />
+        )}
+
+        {view === 'cashflow' && (
           <CashFlowForecastView
             transactions={transactions}
             creditCards={creditCards}
@@ -1932,7 +2069,7 @@ function App() {
           />
         )}
 
-        {currentView === 'comparison' && (
+        {view === 'comparison' && (
           <PeriodComparisonView
             transactions={transactions}
             budgets={budgets}
@@ -1948,8 +2085,11 @@ function App() {
             activeProjectId={activeProjectId}
           />
         )}
+        {view === 'comparison' && (
+          <AnalysisExtras monthlyEvolutionData={monthlyEvolutionData} ruleStats={ruleStats} chartTheme={chartTheme} chartTooltipStyle={chartTooltipStyle} />
+        )}
 
-        {currentView === 'leaks' && (
+        {view === 'leaks' && (
           <FinancialLeaksView
             transactions={transactions}
             formatMoney={formatMoney}
@@ -1959,7 +2099,7 @@ function App() {
           />
         )}
 
-        {currentView === 'simulator' && (
+        {view === 'simulator' && (
           <SavingsSimulatorView
             transactions={transactions}
             expenseCategories={expenseCategories}
@@ -1968,10 +2108,11 @@ function App() {
             currentUser={currentUser}
             activeProjectId={activeProjectId}
             formatMoney={formatMoney}
+            canSave={caps.canSaveScenario}
           />
         )}
 
-        {currentView === 'family' && (
+        {view === 'family' && (
           <FamilyModeView
             activeProject={activeProject}
             currentUser={currentUser}
@@ -1983,15 +2124,14 @@ function App() {
             formatMoney={formatMoney}
             selectedMonth={selectedMonth}
             selectedYear={selectedYear}
-            onOpenTasks={() => setCurrentView('tarefas')}
+            onOpenTasks={() => navigate('/planejar/tarefas')}
           />
         )}
 
        
-        {currentView === 'budgets' && (
+        {(view === 'budgets' || view === 'cards') && (
           <BudgetsView
-            budgetsSubTab={budgetsSubTab}
-            onSubTabChange={setBudgetsSubTab}
+            budgetsSubTab={view === 'cards' ? 'cards' : 'categories'}
             expenseCategories={expenseCategories}
             filteredTransactions={filteredTransactions}
             formatMoney={formatMoney}
@@ -2002,7 +2142,7 @@ function App() {
             creditCards={creditCards}
             transactions={transactions}
             getCardInvoiceStats={getCardInvoiceStatsForCard}
-            onDeleteCreditCard={handleDeleteCreditCard}
+            onDeleteCreditCard={once((id) => `card:${id}`, handleDeleteCreditCard)}
             newCardName={newCardName}
             newCardLimit={newCardLimit}
             newCardClosingDay={newCardClosingDay}
@@ -2012,15 +2152,17 @@ function App() {
             onNewCardLimitChange={setNewCardLimit}
             onNewCardClosingDayChange={setNewCardClosingDay}
             onNewCardDueDayChange={setNewCardDueDay}
-            onCreateCreditCard={handleCreateCreditCard}
+            onCreateCreditCard={once('card', handleCreateCreditCard)}
             onTaskMoneyInput={handleTaskMoneyInput}
-            canEdit={canAddToProject}
+            canEdit={caps.canEditBudgets}
           />
         )}
 
-        {currentView === 'import' && (
+        {view === 'import' && (
           <Suspense fallback={<main className="main-content"><div className="card" style={{ padding: '2rem', textAlign: 'center' }}>Carregando importação…</div></main>}>
             <ImportHubView
+              tab={route.importTab}
+              navigate={navigate}
               currentUser={currentUser}
               activeProjectId={activeProjectId}
               activeProject={activeProject}
@@ -2042,7 +2184,7 @@ function App() {
           </Suspense>
         )}
 
-        {currentView === 'tarefas' && (
+        {view === 'tasks' && (
           <TasksView
             activeProjectId={activeProjectId}
             canAddToProject={canAddToProject}
@@ -2056,13 +2198,13 @@ function App() {
             onTasksTabChange={setTasksTab}
             onTasksSortChange={setTasksSort}
             onOpenTaskModal={openTaskModal}
-            onToggleTaskComplete={handleToggleTaskComplete}
+            onToggleTaskComplete={once((task) => `task:${task.id}`, handleToggleTaskComplete)}
             onOpenPaymentModal={openPaymentModal}
-            onDeleteTask={handleDeleteTask}
+            onDeleteTask={once((id) => `task:${id}`, handleDeleteTask)}
           />
         )}
 
-        {currentView === 'calendar' && (
+        {view === 'calendar' && (
           <FinancialCalendarView
             transactions={transactions}
             creditCards={creditCards}
@@ -2074,32 +2216,34 @@ function App() {
             onOpenTransactionForDate={openTransactionDrawerForDate}
             onOpenTaskModal={openTaskModal}
             onOpenCardDetails={openCardDetails}
-            initialMonth={selectedMonth}
-            initialYear={selectedYear}
+            month={selectedMonth}
+            year={selectedYear}
           />
         )}
 
-        {currentView === 'subscriptions' && (
+        {view === 'subscriptions' && (
           <SubscriptionsView
             transactions={transactions}
             currentUser={currentUser}
             activeProjectId={activeProjectId}
             formatMoney={formatMoney}
-            canManageProject={canEditSubscriptions}
+            canManageProject={caps.canEditSubscriptions}
             customCategories={customCategories}
           />
         )}
 
-        {currentView === 'activity' && (
+        {view === 'activity' && (
           <ActivityFeedView
             currentUser={currentUser}
             activeProjectId={activeProjectId}
             activeProject={activeProject}
           />
         )}
+        </>)}
       </MainShell>
 
-      <ChatAssistant {...chatAssistant} />
+      {layer === 'assistant' && caps.canUseAssistant ? <ChatAssistant {...chatAssistant} handleChatConfirm={once('chat', chatAssistant.handleChatConfirm)} onClose={closeLayer} /> : null}
+      <Notices />
 
       {FirestoreUsageDebugPanel ? (
         <Suspense fallback={null}>
@@ -2107,19 +2251,26 @@ function App() {
         </Suspense>
       ) : null}
 
+      {layer === 'budget' ? (
       <BudgetModal
-        open={budgetModalOpen}
+        open={layer === 'budget'}
         categoryName={activeBudgetCat}
         value={budgetInputValue}
         onValueChange={setBudgetInputValue}
-        onClose={() => setBudgetModalOpen(false)}
-        onConfirm={handleConfirmBudget}
+        onClose={() => closeLayer()}
+        onConfirm={once('budget', handleConfirmBudget)}
       />
+      ) : null}
 
+      {layer === 'tx' ? (
       <TransactionDrawer
-        open={showTransactionDrawer}
+        open
+        readOnly={!caps.canEditTransactions}
+        error={formError}
+        onDelete={caps.canDelete && editingTransactionId ? () => { const id = editingTransactionId; closeTransactionDrawer(); handleDelete(id); } : undefined}
         onClose={closeTransactionDrawer}
-        onSubmit={handleSaveTransaction}
+        onSubmit={once('tx', async (e) => { setTxSaving(true); try { await handleSaveTransaction(e); } finally { setTxSaving(false); } })}
+        saving={txSaving}
         isEdit={!!editingTransactionId}
         transactionDate={transactionDate}
         setTransactionDate={setTransactionDate}
@@ -2146,20 +2297,8 @@ function App() {
         expenseCategories={expenseCategories}
         incomeCategories={incomeCategories}
         creditCards={creditCards}
-        showCatManager={showCatManager}
-        setShowCatManager={setShowCatManager}
-        customCategories={customCategories}
-        handleRemoveCustomCategory={handleRemoveCustomCategory}
-        newCatName={newCatName}
-        setNewCatName={setNewCatName}
-        newCatType={newCatType}
-        setNewCatType={setNewCatType}
-        newCatClassification={newCatClassification}
-        setNewCatClassification={setNewCatClassification}
-        handleAddCustomCategory={handleAddCustomCategory}
-        catSaving={catSaving}
-        canEditCategories={canEditCategories}
       />
+      ) : null}
 
       <ProjectModal
         open={showProjectModal}
@@ -2168,7 +2307,7 @@ function App() {
         onProjectNameChange={setNewProjectName}
         onProjectTypeChange={setNewProjectType}
         onClose={() => setShowProjectModal(false)}
-        onConfirm={handleCreateProject}
+        onConfirm={once('project', handleCreateProject)}
       />
 
       <ChoiceModal
@@ -2180,11 +2319,12 @@ function App() {
       <DeleteProjectModal
         project={projectToDelete}
         onClose={() => setProjectToDelete(null)}
-        onConfirm={handleConfirmDeleteProject}
+        onConfirm={once('delete-project', handleConfirmDeleteProject)}
       />
 
+      {layer === 'task' ? (
       <TaskModal
-        open={showTaskModal}
+        open={layer === 'task'}
         isEdit={!!taskEditId}
         title={taskTitleInput}
         type={taskTypeInput}
@@ -2199,7 +2339,7 @@ function App() {
         canAddComments={canAddToProject}
         currentUserId={currentUser?.uid}
         onCommentInputChange={setTaskCommentInput}
-        onAddComment={handleAddTaskComment}
+        onAddComment={once('comment', handleAddTaskComment)}
         onTitleChange={setTaskTitleInput}
         onTypeChange={setTaskTypeInput}
         onMetaValueChange={setTaskMetaValueInput}
@@ -2208,11 +2348,13 @@ function App() {
         onParcelasPaidChange={setTaskParcelasPaidInput}
         onMoneyInput={handleTaskMoneyInput}
         onClose={closeTaskModal}
-        onSave={handleSaveTask}
+        onSave={once('task', handleSaveTask)}
       />
+      ) : null}
 
+      {layer === 'payment' ? (
       <PaymentModal
-        open={showPaymentModal}
+        open={layer === 'payment'}
         task={taskToPay}
         mode={paymentMode}
         amountInput={paymentAmountInput}
@@ -2223,8 +2365,9 @@ function App() {
         onParcelasInputChange={setPaymentParcelasInput}
         onMoneyInput={handleTaskMoneyInput}
         onClose={closePaymentModal}
-        onConfirm={handleAddPayment}
+        onConfirm={once('payment', handleAddPayment)}
       />
+      ) : null}
     </>
   );
 }

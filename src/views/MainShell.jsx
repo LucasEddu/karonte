@@ -1,299 +1,241 @@
-import NotificationsDropdown from '../components/NotificationsDropdown';
-import ProjectSelectorDropdown from '../components/ProjectSelectorDropdown';
+import { useEffect, useRef } from 'react';
+import Icon from '../components/ui/Icon';
+import Layer from '../components/ui/Layer';
+import RouteLink from '../components/ui/RouteLink';
+import NotificationsPanel from '../components/NotificationsDropdown';
+import ProjectSelector from '../components/ProjectSelectorDropdown';
+import { DESTINATIONS, tabsFor, headingFor, documentTitle, shiftMonth } from '../router/routes.js';
+import { roleLabel } from '../utils/permissions.js';
+import { badgeCount, badgeText } from '../utils/notificationText.js';
+import { THEME_OPTIONS } from '../utils/theme.js';
+import '../styles/shell.css';
 
-const PAGE_TITLES = {
-  hub: 'Visão Geral',
-  budgets: 'Orçamentos',
-  tarefas: 'Tarefas',
-  calendar: 'Calendário',
-  subscriptions: 'Assinaturas',
-  activity: 'Atividades',
-  simulator: 'Simulador',
-  cashflow: 'Fluxo de Caixa',
-  comparison: 'Comparar',
-  leaks: 'Vazamentos',
-  family: 'Família',
-  import: 'Importações',
-  userSettings: 'Configurações de Conta',
-  projectSettings: 'Configurações do Projeto',
-};
+const monthName = (p, month = 'long') => new Date(p.year, p.month - 1, 1).toLocaleDateString('pt-BR', { month, year: 'numeric' }).replace('.', '');
+
+function MonthNav({ period, onChange }) {
+  const now = new Date();
+  return (
+    <div className="month-nav" role="group" aria-label="Mês">
+      <button type="button" className="ib" aria-label="Mês anterior" onClick={() => onChange(shiftMonth(period, -1))}><Icon name="left" /></button>
+      <button type="button" className="month-current" title="Voltar ao mês atual" onClick={() => onChange({ month: now.getMonth() + 1, year: now.getFullYear() })}>
+        <span className="month-long">{monthName(period)}</span>
+        <span className="month-short" aria-hidden="true">{monthName(period, 'short').replace(' de ', ' ')}</span>
+      </button>
+      <button type="button" className="ib" aria-label="Próximo mês" onClick={() => onChange(shiftMonth(period, 1))}><Icon name="right" /></button>
+    </div>
+  );
+}
 
 export default function MainShell({
-  theme,
-  currentUser,
-  projects,
-  activeProjectId,
-  activeProjectName,
-  isFamilyProject = false,
-  currentView,
-  canAddToProject,
-  children,
-  showProjectDropdown,
-  onToggleProjectDropdown,
-  onSelectProject,
-  onOpenProjectSettings,
-  onNewProject,
-  showProfilePopover,
-  onToggleProfilePopover,
-  onNavigate,
-  onOpenTransactionDrawer,
-  onLogout,
-  onToggleTheme,
-  invites,
-  notifications,
-  showNotificationsPanel,
-  onToggleNotificationsPanel,
-  onAcceptInvite,
-  onRejectInvite,
-  onMarkNotificationRead,
-  selectedMonth,
-  selectedYear,
-  onMonthChange,
-  onYearChange,
-  yearOptions,
-  hasExportableTransactions,
-  onExportCSV,
+  route, ctx, caps, navigate, goBack, layer, openLayer, closeLayer,
+  period, onPeriodChange,
+  currentUser, projects, activeProjectId, activeProjectName,
+  onSelectProject, onNewProject,
+  themePref, onThemeChange, onLogout,
+  invites, notifications, onAcceptInvite, onRejectInvite, onMarkAllRead,
+  onAddTransaction, onOpenAssistant, banner, children,
 }) {
-  const userInitial = (currentUser.username || currentUser.displayName || currentUser.email || '?').charAt(0).toUpperCase();
-  const userLabel = currentUser.username || currentUser.displayName || currentUser.email;
+  const headingRef = useRef(null);
+  const firstRender = useRef(true);
+  const lastDest = useRef(route.dest || route.path);
+  const userLabel = currentUser.username || currentUser.displayName || currentUser.email || '?';
+  const initial = userLabel.charAt(0).toUpperCase();
+  const projectLabel = activeProjectId ? (activeProjectName || '…') : 'Pessoal';
+  const tabs = route.tab ? tabsFor(route.dest, ctx) : [];
+  const showTabs = tabs.length > 1;
+  const count = badgeCount(invites, notifications);
+  const bellLabel = count ? `Avisos, ${badgeText(count)} ${count === 1 ? 'novo' : 'novos'}` : 'Avisos';
 
-  const profilePopover = (mobile = false) => (
-    <div className={`profile-popover ${mobile ? 'mobile-dropdown' : ''}`}>
-      <div className="profile-popover-header">Sua Conta</div>
-      {mobile ? (
-        <div className="profile-popover-user-info">
-          <h4>{userLabel}</h4>
-          <span>{currentUser.email}</span>
-        </div>
-      ) : null}
-      <div className="profile-popover-item" onClick={() => { onNavigate('userSettings'); onToggleProfilePopover(false); }}>
-        ⚙ Configurações
-      </div>
-      <div className="profile-popover-item" onClick={() => { onNavigate('activity'); onToggleProfilePopover(false); }}>
-        📋 Atividades
-      </div>
-      <div className="profile-popover-item" onClick={() => { onNavigate('calendar'); onToggleProfilePopover(false); }}>
-        📅 Calendário
-      </div>
-      <div className="profile-popover-item" onClick={() => { onNavigate('subscriptions'); onToggleProfilePopover(false); }}>
-        🔄 Assinaturas
-      </div>
-      <div className="profile-popover-item" onClick={() => { onNavigate('simulator'); onToggleProfilePopover(false); }}>
-        📉 Simulador
-      </div>
-      <div className="profile-popover-item" onClick={() => { onToggleTheme(); onToggleProfilePopover(false); }}>
-        {theme === 'dark' ? '☀️ Modo Claro' : '🌙 Modo Escuro'}
-      </div>
-      <div className="profile-popover-divider" />
-      <button type="button" className="profile-popover-logout" onClick={() => { onLogout(); onToggleProfilePopover(false); }}>
-        🚪 Sair do App
-      </button>
-    </div>
+  // Title on every screen change; focus moves to the h1 only when the destination changes.
+  useEffect(() => {
+    document.title = documentTitle(route);
+    const dest = route.dest || route.path;
+    if (!firstRender.current && lastDest.current !== dest) headingRef.current?.focus();
+    firstRender.current = false;
+    lastDest.current = dest;
+  }, [route]);
+
+  useEffect(() => {
+    document.querySelector('.tabs a[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [route.path]);
+
+  // Desktop shortcut: N opens a new entry when no field is focused.
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key.toLowerCase() !== 'n' || e.ctrlKey || e.metaKey || e.altKey || !caps.canAdd || layer) return;
+      if (e.target.closest?.('input, select, textarea, [contenteditable], dialog, .modal-overlay')) return;
+      e.preventDefault();
+      onAddTransaction();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [caps.canAdd, layer, onAddTransaction]);
+
+  const navLink = (dest, className) => (
+    <RouteLink
+      key={dest.key}
+      to={dest.path}
+      navigate={navigate}
+      className={className}
+      aria-current={route.dest === dest.key ? 'page' : undefined}
+      aria-label={dest.label}
+    >
+      <span className="nav-pill"><Icon name={dest.icon} /></span>
+      <span className="nav-label">{dest.label}</span>
+    </RouteLink>
+  );
+
+  const bell = (
+    <button type="button" className="ib bell" aria-label={bellLabel} aria-haspopup="dialog" onClick={() => openLayer('bell')}>
+      <Icon name="bell" />
+      {count ? <span className="badge" aria-hidden="true">{badgeText(count)}</span> : null}
+    </button>
+  );
+
+  const projectButton = (
+    <button type="button" className="project-btn" aria-haspopup="dialog" onClick={() => openLayer('projects')}>
+      <span className="avatar" aria-hidden="true">{projectLabel.charAt(0).toUpperCase()}</span>
+      <span className="project-text">
+        <b>{projectLabel}</b>
+        <small>{roleLabel(caps.role)}</small>
+      </span>
+      <Icon name="down" />
+    </button>
   );
 
   return (
-    <div className="app-layout">
-      <header className="mobile-header">
-        <button type="button" className="mobile-project-btn" onClick={() => onToggleProjectDropdown()}>
-          <span className="mobile-project-avatar">
-            {activeProjectId === null ? 'G' : (activeProjectName || '?').charAt(0).toUpperCase()}
-          </span>
-          <span className="mobile-project-name">
-            {activeProjectId === null ? 'Geral' : (activeProjectName || '...')}
-          </span>
-          <span className="mobile-project-arrow">▾</span>
-        </button>
+    <div className="shell">
+      <a className="skip-link" href="#conteudo" onClick={(e) => { e.preventDefault(); document.getElementById('conteudo')?.focus(); }}>Pular para o conteúdo</a>
 
-        <div className="mobile-header-actions">
-          <NotificationsDropdown
-            invites={invites}
-            notifications={notifications}
-            open={showNotificationsPanel}
-            onToggle={onToggleNotificationsPanel}
-            onAcceptInvite={onAcceptInvite}
-            onRejectInvite={onRejectInvite}
-            onMarkNotificationRead={onMarkNotificationRead}
-          />
-          <button type="button" className="mobile-profile-avatar" onClick={() => onToggleProfilePopover()}>
-            {userInitial}
+      <header className="shell-mobile-head">
+        {projectButton}
+        <div className="shell-head-actions">
+          {bell}
+          <button type="button" className="ib" aria-label={`Conta de ${userLabel}`} aria-haspopup="dialog" onClick={() => openLayer('account')}>
+            <span className="avatar" aria-hidden="true">{initial}</span>
           </button>
         </div>
-
-        {showProjectDropdown ? (
-          <ProjectSelectorDropdown
-            className="mobile-dropdown"
-            projects={projects}
-            activeProjectId={activeProjectId}
-            currentUserId={currentUser.uid}
-            onSelectProject={onSelectProject}
-            onOpenProjectSettings={onOpenProjectSettings}
-            onNewProject={onNewProject}
-          />
-        ) : null}
-
-        {showProfilePopover ? profilePopover(true) : null}
       </header>
 
-      <aside className="sidebar">
-        <div className="sidebar-brand">
-          <img
-            id="logo"
-            src={theme === 'dark' ? '/karonte-logo-dark.svg' : '/karonte-logo-light.svg'}
-            alt="Karonte"
-            style={{ height: 32, width: 'auto' }}
-          />
-        </div>
-
-        <div className="project-selector-container">
-          <button type="button" className="project-selector-btn" onClick={() => onToggleProjectDropdown()}>
-            <div className="project-selector-avatar">
-              {activeProjectId === null ? 'G' : (activeProjectName || '?').charAt(0).toUpperCase()}
-            </div>
-            <div className="project-selector-info">
-              <span className="project-selector-title">Projeto</span>
-              <span className="project-selector-name">
-                {activeProjectId === null ? 'Geral' : (activeProjectName || '...')}
-              </span>
-            </div>
-            <span className="project-selector-arrow">▾</span>
+      <aside className="shell-side">
+        <span className="brand" translate="no">Karonte</span>
+        {projectButton}
+        {caps.canAdd ? (
+          <button type="button" className="btn btn-primary" aria-haspopup="dialog" onClick={() => openLayer('add')}>
+            <Icon name="plus" /> Novo
           </button>
-
-          {showProjectDropdown ? (
-            <ProjectSelectorDropdown
-              projects={projects}
-              activeProjectId={activeProjectId}
-              currentUserId={currentUser.uid}
-              onSelectProject={onSelectProject}
-              onOpenProjectSettings={onOpenProjectSettings}
-              onNewProject={onNewProject}
-            />
+        ) : null}
+        <nav className="side-nav" aria-label="Principal">{DESTINATIONS.map((d) => navLink(d, 'side-link'))}</nav>
+        <div className="side-foot">
+          {ctx.hasProject ? (
+            <nav className="side-nav" aria-label="Projeto">
+              <RouteLink to="/projeto" navigate={navigate} className="side-link" aria-current={route.view === 'project' ? 'page' : undefined}>
+                <span className="nav-pill"><Icon name="users" /></span> Projeto e pessoas
+              </RouteLink>
+            </nav>
           ) : null}
-        </div>
-
-        <nav className="sidebar-nav">
-          <a href="#" className={`nav-item ${currentView === 'hub' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onNavigate('hub'); }}>
-            <span className="icon">◈</span> Visão geral
-          </a>
-          <a href="#" className={`nav-item ${currentView === 'budgets' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onNavigate('budgets'); }}>
-            <span className="icon">○</span> Orçamentos
-          </a>
-          <a href="#" className={`nav-item ${currentView === 'tarefas' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onNavigate('tarefas'); }}>
-            <span className="icon">☑</span> Tarefas
-          </a>
-          <a href="#" className={`nav-item ${currentView === 'calendar' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onNavigate('calendar'); }}>
-            <span className="icon">📅</span> Calendário
-          </a>
-          <a href="#" className={`nav-item ${currentView === 'subscriptions' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onNavigate('subscriptions'); }}>
-            <span className="icon">🔄</span> Assinaturas
-          </a>
-          <a href="#" className={`nav-item ${currentView === 'activity' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onNavigate('activity'); }}>
-            <span className="icon">📋</span> Atividades
-          </a>
-          <a href="#" className={`nav-item ${currentView === 'simulator' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onNavigate('simulator'); }}>
-            <span className="icon">📉</span> Simulador
-          </a>
-          <a href="#" className={`nav-item ${currentView === 'cashflow' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onNavigate('cashflow'); }}>
-            <span className="icon">📈</span> Fluxo de Caixa
-          </a>
-          <a href="#" className={`nav-item ${currentView === 'comparison' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onNavigate('comparison'); }}>
-            <span className="icon">⇄</span> Comparar
-          </a>
-          <a href="#" className={`nav-item ${currentView === 'leaks' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onNavigate('leaks'); }}>
-            <span className="icon">💧</span> Vazamentos
-          </a>
-          {isFamilyProject ? (
-            <a href="#" className={`nav-item ${currentView === 'family' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onNavigate('family'); }}>
-              <span className="icon">👨‍👩‍👧‍👦</span> Família
-            </a>
-          ) : null}
-          {canAddToProject ? (
-            <a href="#" className={`nav-item ${currentView === 'import' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onNavigate('import'); }}>
-              <span className="icon">↓</span> Importar
-            </a>
-          ) : null}
-        </nav>
-
-        <div className="sidebar-footer">
-          <div className="user-profile-card" onClick={() => onToggleProfilePopover()}>
-            <div className="avatar">{userInitial}</div>
-            <div className="user-profile-details">
-              <span className="user-profile-name">{userLabel}</span>
-              <span className="user-profile-email">{currentUser.email}</span>
-            </div>
-            <span className="profile-options-trigger">⚙</span>
-          </div>
-          {showProfilePopover ? profilePopover(false) : null}
+          <button type="button" className="account-btn" aria-haspopup="dialog" onClick={() => openLayer('account')}>
+            <span className="avatar" aria-hidden="true">{initial}</span>
+            <span className="project-text"><b>{userLabel}</b><small>{currentUser.email}</small></span>
+          </button>
         </div>
       </aside>
 
-      <nav className="mobile-bottom-nav">
-        <a href="#" className={`mobile-nav-item ${currentView === 'hub' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onNavigate('hub'); }}>
-          <span className="icon">◈</span>
-          <span className="label">Início</span>
-        </a>
-        {canAddToProject ? (
-          <button type="button" className="mobile-nav-fab" onClick={onOpenTransactionDrawer} aria-label="Novo lançamento">
-            +
+      <main className="shell-main" id="conteudo" tabIndex={-1}>
+        <div className="shell-content">
+          {!route.tab && route.back ? (
+            <button type="button" className="btn-link back-link" onClick={() => goBack(route.back)}><Icon name="left" small /> Voltar</button>
+          ) : null}
+          <header className="page-head">
+            <h1 ref={headingRef} tabIndex={-1}>{headingFor(route)}</h1>
+            {route.month ? <MonthNav period={period} onChange={onPeriodChange} /> : null}
+            <span className="page-head-bell">{bell}</span>
+          </header>
+          {showTabs ? (
+            <nav className="tabs" aria-label={`Seções de ${headingFor(route)}`}>
+              {tabs.map((t) => (
+                <RouteLink key={t.path} to={t.path} navigate={navigate} aria-current={t.path === route.path ? 'page' : undefined}>{t.tab}</RouteLink>
+              ))}
+            </nav>
+          ) : null}
+          {banner}
+          <div className="page-body">{children}</div>
+        </div>
+      </main>
+
+      <nav className={`shell-bottom${caps.canAdd ? '' : ' shell-bottom--four'}`} aria-label="Principal no celular">
+        {DESTINATIONS.slice(0, 2).map((d) => navLink(d, 'bottom-link'))}
+        {caps.canAdd ? (
+          <button type="button" className="fab" aria-label="Novo lançamento ou importação" aria-haspopup="dialog" onClick={() => openLayer('add')}>
+            <Icon name="plus" />
           </button>
         ) : null}
-        <a href="#" className={`mobile-nav-item ${currentView === 'budgets' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onNavigate('budgets'); }}>
-          <span className="icon">○</span>
-          <span className="label">Orçamento</span>
-        </a>
-        <a href="#" className={`mobile-nav-item ${currentView === 'tarefas' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onNavigate('tarefas'); }}>
-          <span className="icon">☑</span>
-          <span className="label">Tarefas</span>
-        </a>
-        {canAddToProject ? (
-          <a href="#" className={`mobile-nav-item ${currentView === 'import' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onNavigate('import'); }}>
-            <span className="icon">↓</span>
-            <span className="label">Importar</span>
-          </a>
-        ) : null}
+        {DESTINATIONS.slice(2).map((d) => navLink(d, 'bottom-link'))}
       </nav>
 
-      <div className="content-wrapper">
-        <header className="top-bar">
-          <div className="page-context">
-            <h2 className="page-title">{PAGE_TITLES[currentView] || 'Karonte'}</h2>
-            {activeProjectId !== null && activeProjectName ? (
-              <span className="project-badge">{activeProjectName}</span>
-            ) : null}
-          </div>
+      {layer === 'add' && caps.canAdd ? (
+        <Layer variant="add" title="Novo" onClose={closeLayer}>
+          <button type="button" className="menu-option" onClick={onAddTransaction}>
+            <span className="menu-ico"><Icon name="pen" /></span>
+            <span><b>Digitar lançamento</b><small>Registre um gasto ou ganho</small></span>
+            <kbd aria-label="atalho N">N</kbd>
+          </button>
+          <button type="button" className="menu-option" onClick={onOpenAssistant}>
+            <span className="menu-ico"><Icon name="chat" /></span>
+            <span><b>Assistente</b><small>Escreva e ele registra para você</small></span>
+          </button>
+          <button type="button" className="menu-option" onClick={() => navigate('/importar/extrato')}>
+            <span className="menu-ico"><Icon name="import" /></span>
+            <span><b>Importar arquivo</b><small>Extrato do banco ou nota fiscal</small></span>
+          </button>
+        </Layer>
+      ) : null}
 
-          <div className="top-actions">
-            <div className="period-filter">
-              <select className="month-select" value={selectedMonth} onChange={(e) => onMonthChange(Number(e.target.value))}>
-                {Array.from({ length: 12 }, (_, i) => i + 1).map((m) => (
-                  <option key={m} value={m}>{new Date(2000, m - 1, 1).toLocaleString('pt-BR', { month: 'short' }).toUpperCase()}</option>
-                ))}
-              </select>
-              <select className="year-select" value={selectedYear} onChange={(e) => onYearChange(Number(e.target.value))}>
-                {(yearOptions && yearOptions.length ? yearOptions : [selectedYear]).map((y) => (
-                  <option key={y} value={y}>{y}</option>
-                ))}
-              </select>
-            </div>
-            {hasExportableTransactions ? (
-              <button type="button" onClick={onExportCSV} className="export-btn" title="Exportar CSV">Download Relatório</button>
-            ) : null}
-            <div className="divider" />
-            <div className="desktop-only">
-              <NotificationsDropdown
-                invites={invites}
-                notifications={notifications}
-                open={showNotificationsPanel}
-                onToggle={onToggleNotificationsPanel}
-                onAcceptInvite={onAcceptInvite}
-                onRejectInvite={onRejectInvite}
-                onMarkNotificationRead={onMarkNotificationRead}
-              />
-            </div>
-          </div>
-        </header>
+      {layer === 'bell' ? (
+        <Layer variant="bell" title="Avisos" onClose={closeLayer}>
+          <NotificationsPanel
+            invites={invites}
+            notifications={notifications}
+            currentUser={currentUser}
+            activeProjectId={activeProjectId}
+            navigate={navigate}
+            onAcceptInvite={onAcceptInvite}
+            onRejectInvite={onRejectInvite}
+            onMarkAllRead={onMarkAllRead}
+          />
+        </Layer>
+      ) : null}
 
-        {children}
-      </div>
+      {layer === 'projects' ? (
+        <Layer variant="projects" title="Projetos" onClose={closeLayer}>
+          <ProjectSelector
+            projects={projects}
+            activeProjectId={activeProjectId}
+            currentUserId={currentUser.uid}
+            navigate={navigate}
+            onSelectProject={(id) => { onSelectProject(id); closeLayer(); }}
+            onNewProject={onNewProject}
+          />
+        </Layer>
+      ) : null}
+
+      {layer === 'account' ? (
+        <Layer variant="account" title="Conta" onClose={closeLayer}>
+          <div className="account-id"><b>{userLabel}</b><small>{currentUser.email}</small></div>
+          <RouteLink to="/conta" navigate={navigate} className="menu-row">Minha conta</RouteLink>
+          {caps.canEditCategories ? <RouteLink to="/conta/categorias" navigate={navigate} className="menu-row">Categorias</RouteLink> : null}
+          <fieldset className="theme-choice">
+            <legend>Tema</legend>
+            {THEME_OPTIONS.map((o) => (
+              <label key={o.value}>
+                <input type="radio" name="theme" value={o.value} checked={themePref === o.value} onChange={() => onThemeChange(o.value)} />
+                <span>{o.label}</span>
+              </label>
+            ))}
+          </fieldset>
+          <button type="button" className="menu-row" onClick={onLogout}>Sair</button>
+        </Layer>
+      ) : null}
     </div>
   );
 }

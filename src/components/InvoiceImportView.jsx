@@ -1,3 +1,4 @@
+import Icon from './ui/Icon';
 import React, { useState, useRef } from 'react';
 import { parseInvoiceFile } from '../utils/invoiceParser';
 import { extractTextFromPdf } from '../services/statementImportService';
@@ -157,7 +158,7 @@ export default function InvoiceImportView({
             className="import-file-input"
             onChange={(e) => handleFile(e.target.files?.[0])}
           />
-          <span className="import-dropzone-icon">🧾</span>
+          <span className="import-dropzone-icon"><Icon name="import" /></span>
           <p className="import-dropzone-title">
             {isParsing ? 'Extraindo campos…' : 'Clique ou arraste a nota fiscal'}
           </p>

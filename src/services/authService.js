@@ -4,6 +4,8 @@ import {
   signInWithEmailAndPassword, 
   signOut,
   updatePassword,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
   sendPasswordResetEmail,
   sendEmailVerification
 } from 'firebase/auth';
@@ -138,14 +140,10 @@ export const updateUsername = async (uid, newUsername) => {
   }
 };
 
-// Change own password (for the currently logged-in user only)
-export const changeOwnPassword = async (user, newPassword) => {
-   try {
-     await updatePassword(user, newPassword);
-   } catch(error) {
-     console.error("Error changing password:", error);
-     throw error;
-   }
+// Own password change from "Minha conta": proves the current password first.
+export const changePasswordWithCurrent = async (user, currentPassword, newPassword) => {
+  await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, currentPassword));
+  await updatePassword(user, newPassword);
 };
 
 // Send password reset email to any user (Admin action — no backend needed)

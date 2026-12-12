@@ -51,13 +51,14 @@ export default function FinancialCalendarView({
   onOpenTransactionForDate,
   onOpenTaskModal,
   onOpenCardDetails,
-  initialMonth,
-  initialYear,
+  month,
+  year,
 }) {
+  // Month comes from the page header (single month control per screen).
   const now = new Date();
-  const [month, setMonth] = useState(initialMonth || now.getMonth() + 1);
-  const [year, setYear] = useState(initialYear || now.getFullYear());
-  const [selectedDay, setSelectedDay] = useState(toDateKey(now));
+  const [pickedDay, setSelectedDay] = useState(toDateKey(now));
+  const monthPrefix = `${year}-${String(month).padStart(2, '0')}`;
+  const selectedDay = pickedDay?.startsWith(monthPrefix) ? pickedDay : `${monthPrefix}-01`;
   const [filter, setFilter] = useState('all');
 
   const events = useMemo(
@@ -85,23 +86,9 @@ export default function FinancialCalendarView({
   const dayEvents = byDate[selectedDay] || [];
   const dayTotals = calculateDayTotals(dayEvents);
 
-  const shiftMonth = (delta) => {
-    let m = month + delta;
-    let y = year;
-    if (m < 1) {
-      m = 12;
-      y -= 1;
-    } else if (m > 12) {
-      m = 1;
-      y += 1;
-    }
-    setMonth(m);
-    setYear(y);
-  };
-
   const handleEventClick = (ev) => {
     if (ev.type === 'task' && ev.metadata?.task) {
-      onOpenTaskModal?.(ev.metadata.task);
+      if (canAddToProject) onOpenTaskModal?.(ev.metadata.task);
       return;
     }
     if (ev.type === 'card_invoice' && ev.metadata?.card) {
@@ -114,13 +101,8 @@ export default function FinancialCalendarView({
   };
 
   return (
-    <main className="main-content calendar-view">
+    <div className="main-content calendar-view">
       <div className="card calendar-toolbar">
-        <div className="calendar-nav">
-          <button type="button" className="text-btn" onClick={() => shiftMonth(-1)}>‹ Anterior</button>
-          <h2>{MONTH_NAMES[month - 1]} {year}</h2>
-          <button type="button" className="text-btn" onClick={() => shiftMonth(1)}>Próximo ›</button>
-        </div>
         <div className="calendar-filters">
           {FILTER_TYPES.map((f) => (
             <button
@@ -227,6 +209,6 @@ export default function FinancialCalendarView({
           )}
         </aside>
       </div>
-    </main>
+    </div>
   );
 }

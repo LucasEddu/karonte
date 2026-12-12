@@ -1,544 +1,138 @@
-import React, { useMemo, useState } from 'react';
-import { getTransactionCategoryLabel } from '../utils/financeCalculations';
-import {
-  XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip, ResponsiveContainer,
-  PieChart, Pie, Cell, Legend,
-  BarChart, Bar,
-  AreaChart, Area
-} from 'recharts';
+// "Início": four blocks (especificacao-menu.md section 7). Each number appears once.
+import { useEffect, useMemo, useState } from 'react';
+import Icon from './ui/Icon';
+import RouteLink from './ui/RouteLink';
+import TransactionRow from './TransactionRow';
+import { formatMoney } from '../utils/money';
+import { attentionItems, categoryBlock } from '../utils/homeSummary.js';
+import { buildCashFlowForecast } from '../utils/cashFlowForecast.js';
+import { detectSubscriptions } from '../utils/subscriptionDetection.js';
+import { getUserSubscriptions } from '../services/subscriptionsService.js';
+
+const money = (v) => `${v < 0 ? '\u2212' : ''}R$ ${formatMoney(Math.abs(v))}`;
+const STATE_WORD = { warn: 'perto do limite', over: 'acima do limite' };
 
 export default function HubView({
-  formatMoney,
-  balance,
-  totalIncome,
-  totalExpense,
-  totalBudgetLimit,
-  calculateForecast,
-  categoryStats,
-  getCategoryBudgetInfo,
-  getCatFill,
-  getCatTrack,
-  chartTheme,
-  chartTooltipStyle,
-  monthlyEvolutionData,
-  budgetStats,
-  ruleStats,
-  filteredTransactions,
-  creditCards,
-  canAddToProject,
-  canDeleteInProject,
-  onAddClick,
-  onEdit,
-  onDelete,
-  selectedMonth,
-  selectedYear,
-  isFamilyProject = false,
-  onOpenFamily,
-  hubAnalytics,
-  onNavigateToView,
+  balance, totalIncome, totalExpense, monthLabel, filteredTransactions, transactions, creditCards, tasks, invites,
+  getCategoryBudgetInfo, hasProject, activeProjectId, currentUserId, canAdd, navigate, onOpen, onAdd, onOpenBell,
 }) {
-  const forecast = calculateForecast();
+  const [saved, setSaved] = useState(null);
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [typeFilter, setTypeFilter] = useState('all');
-  const [minAmount, setMinAmount] = useState('');
-  const [maxAmount, setMaxAmount] = useState('');
-  const [listLimit, setListLimit] = useState(20);
+  useEffect(() => {
+    let alive = true;
+    getUserSubscriptions(currentUserId, activeProjectId)
+      .then((list) => { if (alive) setSaved(list); })
+      .catch((err) => console.error(err));
+    return () => { alive = false; };
+  }, [currentUserId, activeProjectId]);
 
-  const parseFilterAmount = (value) => {
-    if (!String(value).trim()) return null;
-    const n = parseFloat(String(value).replace(/\./g, '').replace(',', '.'));
-    return Number.isNaN(n) ? null : n;
-  };
+  const subscriptions = useMemo(() => detectSubscriptions(transactions), [transactions]);
+  const pending = useMemo(() => {
+    if (!saved) return 0;
+    const known = new Set(saved.flatMap((s) => [s.detectedId, String(s.merchant || '').toLowerCase()]));
+    return subscriptions.filter((d) => !known.has(d.id) && !known.has(String(d.merchant).toLowerCase())).length;
+  }, [saved, subscriptions]);
 
-  const hasActiveFilters = Boolean(
-    searchQuery.trim() || typeFilter !== 'all' || minAmount.trim() || maxAmount.trim()
+  // Same engine and inputs as Análises > Previsão, so both show the same number.
+  const next = useMemo(
+    () => buildCashFlowForecast({ transactions, creditCards, subscriptions, monthsAhead: 3 }).months[0],
+    [transactions, creditCards, subscriptions]
   );
-
-  const displayedTransactions = useMemo(() => {
-    const query = searchQuery.trim().toLowerCase();
-    const min = parseFilterAmount(minAmount);
-    const max = parseFilterAmount(maxAmount);
-
-    return filteredTransactions.filter((t) => {
-      if (typeFilter !== 'all' && t.type !== typeFilter) return false;
-
-      if (query) {
-        const desc = String(t.description || '').toLowerCase();
-        const cat = getTransactionCategoryLabel(t).toLowerCase();
-        if (!desc.includes(query) && !cat.includes(query)) return false;
-      }
-
-      const amount = Number(t.amount) || 0;
-      if (min !== null && amount < min) return false;
-      if (max !== null && amount > max) return false;
-
-      return true;
-    });
-  }, [filteredTransactions, searchQuery, typeFilter, minAmount, maxAmount]);
-
-  const visibleTransactions = useMemo(
-    () => displayedTransactions.slice(0, listLimit),
-    [displayedTransactions, listLimit]
+  const categories = categoryBlock(filteredTransactions, getCategoryBudgetInfo);
+  const alerts = attentionItems({
+    categories, creditCards, transactions, tasks, invites, pendingSubscriptions: pending, hasProject,
+  });
+  const latest = useMemo(
+    () => [...filteredTransactions].sort((a, b) => new Date(b.date) - new Date(a.date)).slice(0, 5),
+    [filteredTransactions]
   );
+  const used = totalIncome > 0 ? Math.round((totalExpense / totalIncome) * 100) : null;
 
-  const clearFilters = () => {
-    setSearchQuery('');
-    setTypeFilter('all');
-    setMinAmount('');
-    setMaxAmount('');
-  };
-
-  return (
-    <main className="hub-layout main-content">
-      {isFamilyProject && onOpenFamily ? (
-        <section className="hub-family-banner card" onClick={onOpenFamily} role="button" tabIndex={0} onKeyDown={(e) => { if (e.key === 'Enter') onOpenFamily(); }}>
-          <div>
-            <h3>Modo Família ativo</h3>
-            <p>Veja o painel familiar com gastos por membro, orçamento e metas compartilhadas.</p>
+  if (transactions.length === 0) {
+    return (
+      <section className="panel start" aria-labelledby="start-title">
+        <h2 id="start-title">Comece por aqui</h2>
+        <p className="muted">{canAdd ? 'Com alguns lançamentos o Karonte mostra o saldo e os limites.' : 'Este projeto ainda não tem lançamentos.'}</p>
+        {canAdd ? (
+          <div className="actions">
+            <button type="button" className="btn btn-secondary" onClick={onAdd}><Icon name="pen" small /> Registrar um lançamento</button>
+            <RouteLink to="/importar/extrato" navigate={navigate} className="btn btn-secondary"><Icon name="import" small /> Importar extrato do banco</RouteLink>
           </div>
-          <span className="hub-family-banner-cta">Abrir painel →</span>
-        </section>
-      ) : null}
-      <section className="hub-kpi-strip">
-        <article className="hub-kpi hub-kpi--balance card">
-          <span className="hub-kpi-label">Saldo</span>
-          <span className="hub-kpi-value">R$ {formatMoney(balance)}</span>
-          <span className="hub-kpi-meta">{balance >= 0 ? 'Positivo no período' : 'Déficit no período'}</span>
-        </article>
-        <article className="hub-kpi hub-kpi--income card">
-          <span className="hub-kpi-label">Entradas</span>
-          <span className="hub-kpi-value">R$ {formatMoney(totalIncome)}</span>
-        </article>
-        <article className="hub-kpi hub-kpi--expense card">
-          <span className="hub-kpi-label">Saídas</span>
-          <span className="hub-kpi-value">R$ {formatMoney(totalExpense)}</span>
-        </article>
-        <article className={`hub-kpi hub-kpi--forecast card ${forecast.isHigh ? 'hub-kpi--alert' : ''}`}>
-          <span className="hub-kpi-label">Previsão {forecast.isHigh ? '⚠️' : '🔮'}</span>
-          <span className="hub-kpi-value">R$ {formatMoney(forecast.forecastAmount)}</span>
-          <span className="hub-kpi-meta">Média: R$ {formatMoney(forecast.monthlyAverage)}</span>
-        </article>
-      </section>
-
-      {hubAnalytics && onNavigateToView ? (
-        <section className="hub-sprint-widgets">
-          <article
-            className="hub-sprint-widget card"
-            role="button"
-            tabIndex={0}
-            onClick={() => onNavigateToView('cashflow')}
-            onKeyDown={(e) => { if (e.key === 'Enter') onNavigateToView('cashflow'); }}
-          >
-            <span className="hub-sprint-widget-label">Fluxo de Caixa</span>
-            <strong className="hub-sprint-widget-value" style={{ color: hubAnalytics.nextBalance >= 0 ? 'var(--success-color)' : 'var(--danger-color)' }}>
-              R$ {formatMoney(hubAnalytics.nextBalance)}
-            </strong>
-            <span className="hub-sprint-widget-meta">Próximo saldo previsto ({hubAnalytics.nextMonthLabel})</span>
-          </article>
-          <article
-            className="hub-sprint-widget card"
-            role="button"
-            tabIndex={0}
-            onClick={() => onNavigateToView('comparison')}
-            onKeyDown={(e) => { if (e.key === 'Enter') onNavigateToView('comparison'); }}
-          >
-            <span className="hub-sprint-widget-label">Comparação mensal</span>
-            <div className="hub-sprint-widget-row">
-              <span className={hubAnalytics.incomeChangePct >= 0 ? 'positive' : 'negative'}>
-                Receitas {hubAnalytics.incomeChangePct >= 0 ? '+' : ''}{hubAnalytics.incomeChangePct.toFixed(0)}%
-              </span>
-              <span className={hubAnalytics.expenseChangePct <= 0 ? 'positive' : 'negative'}>
-                Despesas {hubAnalytics.expenseChangePct >= 0 ? '+' : ''}{hubAnalytics.expenseChangePct.toFixed(0)}%
-              </span>
-            </div>
-            <span className="hub-sprint-widget-meta">vs mês anterior</span>
-          </article>
-          <article
-            className="hub-sprint-widget card"
-            role="button"
-            tabIndex={0}
-            onClick={() => onNavigateToView('leaks')}
-            onKeyDown={(e) => { if (e.key === 'Enter') onNavigateToView('leaks'); }}
-          >
-            <span className="hub-sprint-widget-label">Vazamentos</span>
-            <strong className="hub-sprint-widget-value">
-              {hubAnalytics.topLeak
-                ? (hubAnalytics.topLeak.type === 'category'
-                  ? hubAnalytics.topLeak.category
-                  : hubAnalytics.topLeak.merchant)
-                : '—'}
-            </strong>
-            <span className="hub-sprint-widget-meta">
-              {hubAnalytics.topLeak
-                ? `+${hubAnalytics.topLeak.increasePct.toFixed(0)}% acima da média`
-                : 'Nenhum alerta relevante'}
-            </span>
-          </article>
-        </section>
-      ) : null}
-
-      <section className="hub-bento">
-        <article className="hub-bento-cell hub-bento-chart-main card grid-card">
-          <div className="card-title">Evolução do saldo — 6 meses</div>
-          <div className="hub-chart-wrap">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={monthlyEvolutionData} margin={{ top: 10, right: 8, left: 0, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="gradSaldo" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor={chartTheme.balance} stopOpacity={0.35} />
-                    <stop offset="95%" stopColor={chartTheme.balance} stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} vertical={false} />
-                <XAxis dataKey="name" stroke="var(--text-tertiary)" fontSize={10} tickLine={false} axisLine={false} />
-                <YAxis stroke="var(--text-tertiary)" fontSize={10} tickFormatter={v => `R$${(v / 1000).toFixed(0)}k`} tickLine={false} axisLine={false} width={42} />
-                <RechartsTooltip
-                  contentStyle={chartTooltipStyle}
-                  itemStyle={{ color: 'var(--text-primary)' }}
-                  labelStyle={{ color: 'var(--text-secondary)' }}
-                  formatter={v => `R$ ${formatMoney(v)}`}
-                />
-                <Area type="monotone" dataKey="Saldo" stroke={chartTheme.balance} strokeWidth={2.5} fill="url(#gradSaldo)" dot={{ fill: chartTheme.balance, r: 3 }} />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </article>
-
-        <article className="hub-bento-cell hub-bento-categories card grid-card">
-          <div className="card-title">Top categorias</div>
-          <div className="category-list">
-            {categoryStats.length === 0 ? (
-              <div className="hub-empty">Nenhuma despesa no mês.</div>
-            ) : (
-              categoryStats.slice(0, 4).map((item, index) => {
-                const budgetInfo = getCategoryBudgetInfo(item.name, item.total);
-                const isUnbudgeted = budgetInfo.limit === 0;
-                const visualPct = isUnbudgeted ? Math.min((item.total / totalExpense) * 100, 100) : budgetInfo.pct;
-                const fillCol = budgetInfo.isOver100 ? 'var(--danger-color)' : getCatFill(index, item.name);
-                const trackCol = getCatTrack(item.name);
-                return (
-                  <div key={item.name} className="cat-item">
-                    <div className="cat-header">
-                      <span className="cat-name">{item.name}</span>
-                      <div>
-                        {budgetInfo.isOver80 ? <span className="badge-alert">{visualPct.toFixed(0)}%</span> : null}
-                        <span className="cat-value" style={{ color: fillCol }}>R$ {formatMoney(item.total)}</span>
-                      </div>
-                    </div>
-                    <div className="progress-bg" style={{ backgroundColor: trackCol }}>
-                      <div className="progress-fill" style={{ width: `${visualPct}%`, backgroundColor: fillCol }} />
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </article>
-
-        <article className="hub-bento-cell hub-bento-bars card grid-card">
-          <div className="card-title">Receitas vs despesas</div>
-          <div className="hub-chart-wrap hub-chart-wrap--short">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={monthlyEvolutionData} barCategoryGap="25%" margin={{ top: 10, right: 8, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} vertical={false} />
-                <XAxis dataKey="name" stroke="var(--text-tertiary)" fontSize={10} tickLine={false} axisLine={false} />
-                <YAxis stroke="var(--text-tertiary)" fontSize={10} tickFormatter={v => `R$${(v / 1000).toFixed(0)}k`} tickLine={false} axisLine={false} width={42} />
-                <RechartsTooltip contentStyle={chartTooltipStyle} formatter={v => `R$ ${formatMoney(v)}`} />
-                <Legend iconType="circle" wrapperStyle={{ fontSize: 10 }} />
-                <Bar dataKey="Receitas" fill={chartTheme.income} radius={[4, 4, 0, 0]} maxBarSize={22} />
-                <Bar dataKey="Despesas" fill={chartTheme.expense} radius={[4, 4, 0, 0]} maxBarSize={22} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </article>
-
-        <article className="hub-bento-cell hub-bento-donut card grid-card">
-          <div className="card-title">Composição ({selectedMonth}/{selectedYear})</div>
-          {categoryStats.length > 0 ? (
-            <div className="hub-chart-wrap hub-chart-wrap--short">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={categoryStats}
-                    innerRadius={42}
-                    outerRadius={68}
-                    paddingAngle={3}
-                    dataKey="total"
-                  >
-                    {categoryStats.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={chartTheme.palette[index % chartTheme.palette.length]} stroke="rgba(0,0,0,0)" />
-                    ))}
-                  </Pie>
-                  <RechartsTooltip contentStyle={chartTooltipStyle} formatter={v => `R$ ${formatMoney(v)}`} />
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <div className="hub-empty">Sem despesas no período.</div>
-          )}
-        </article>
-
-        <article className="hub-bento-cell hub-bento-budget card grid-card">
-          <div className="card-title">Orçado vs realizado</div>
-          <div className="budget-real-list">
-            {budgetStats.length > 0 ? (
-              budgetStats.slice(0, 4).map(stat => {
-                let colorClass = 'safe';
-                if (stat.percent > 100) colorClass = 'danger';
-                else if (stat.percent > 80) colorClass = 'warning';
-                return (
-                  <div key={stat.name} className="budget-real-item">
-                    <div className="budget-real-item-header">
-                      <span className="budget-real-name">{stat.name}</span>
-                      <span className="budget-real-values">R$ {formatMoney(stat.spent)}</span>
-                    </div>
-                    <div className="budget-progress-track">
-                      <div className={`budget-progress-fill ${colorClass}`} style={{ width: `${Math.min(stat.percent, 100)}%` }} />
-                    </div>
-                  </div>
-                );
-              })
-            ) : (
-              <div className="hub-empty">Sem orçamentos no período.</div>
-            )}
-          </div>
-        </article>
-
-        <article className="hub-bento-cell hub-bento-rule card grid-card">
-          <div className="card-title">Regra 50-30-20</div>
-          <div className="rule-visual-container">
-            <div className="rule-progress-bar">
-              {ruleStats.needsPct > 0 && <div className="rule-progress-fill needs" style={{ width: `${ruleStats.needsPct}%` }} />}
-              {ruleStats.wantsPct > 0 && <div className="rule-progress-fill wants" style={{ width: `${ruleStats.wantsPct}%` }} />}
-              {ruleStats.savingsPct > 0 && <div className="rule-progress-fill savings" style={{ width: `${ruleStats.savingsPct}%` }} />}
-            </div>
-            <div className="rule-legend">
-              <div className="rule-legend-item">
-                <span className="dot needs" />
-                <div className="rule-legend-info">
-                  <span className="rule-label">Necessidades</span>
-                  <span className="rule-val">{ruleStats.needsPct.toFixed(0)}%</span>
-                </div>
-              </div>
-              <div className="rule-legend-item">
-                <span className="dot wants" />
-                <div className="rule-legend-info">
-                  <span className="rule-label">Desejos</span>
-                  <span className="rule-val">{ruleStats.wantsPct.toFixed(0)}%</span>
-                </div>
-              </div>
-              <div className="rule-legend-item">
-                <span className="dot savings" />
-                <div className="rule-legend-info">
-                  <span className="rule-label">Poupança</span>
-                  <span className="rule-val">{ruleStats.savingsPct.toFixed(0)}%</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </article>
-
-        <article className="hub-bento-cell hub-bento-metrics card grid-card">
-          <div className="card-title">Indicadores</div>
-          <div className="hub-mini-metrics">
-            <div className="hub-mini-metric">
-              <span className="hub-mini-metric-label">Poupança</span>
-              <span className="hub-mini-metric-value" style={{ color: 'var(--success-color)' }}>
-                {totalIncome > 0 ? `${((totalIncome - totalExpense) / totalIncome * 100).toFixed(0)}%` : '0%'}
-              </span>
-            </div>
-            <div className="hub-mini-metric">
-              <span className="hub-mini-metric-label">Uso orçamento</span>
-              <span className="hub-mini-metric-value" style={{ color: totalExpense > totalBudgetLimit && totalBudgetLimit > 0 ? 'var(--danger-color)' : 'var(--text-highlight)' }}>
-                {totalBudgetLimit > 0 ? `${((totalExpense / totalBudgetLimit) * 100).toFixed(0)}%` : '—'}
-              </span>
-            </div>
-            <div className="hub-mini-metric">
-              <span className="hub-mini-metric-label">Maior gasto</span>
-              <span className="hub-mini-metric-value">{categoryStats[0]?.name || '—'}</span>
-            </div>
-          </div>
-        </article>
-
-        <article className="hub-bento-cell hub-bento-insights card grid-card insight-highlight-card">
-          <div className="card-title" style={{ color: 'var(--text-highlight)' }}>Análise rápida 💡</div>
-          <ul className="quick-insights-list hub-insights-list">
-            {totalIncome > 0 && (totalExpense / totalIncome > 0.8) && (
-              <li>⚠️ Gastos acima de 80% das receitas este mês.</li>
-            )}
-            {budgetStats.some(s => s.percent > 100) && (
-              <li>⚠️ {budgetStats.filter(s => s.percent > 100).length} categoria(s) estouraram o orçamento.</li>
-            )}
-            {ruleStats.savingsPct >= 20 ? (
-              <li style={{ color: 'var(--success-color)' }}>🎉 Poupança acima de 20% — excelente!</li>
-            ) : (
-              <li>💡 Reduza desejos para chegar aos 20% de poupança.</li>
-            )}
-            <li>🔮 Fechamento estimado: R$ {formatMoney(forecast.forecastAmount)}.</li>
-          </ul>
-        </article>
-      </section>
-
-      <section className="hub-transactions card list-section">
-        <div className="hub-transactions-header list-header">
-          <div>
-            <h2>Últimos lançamentos</h2>
-            <span className="hub-transactions-count">
-              {hasActiveFilters
-                ? `${displayedTransactions.length} de ${filteredTransactions.length} registros`
-                : `${filteredTransactions.length} registros`}
-            </span>
-          </div>
-          {canAddToProject && (
-            <button type="button" className="hub-add-btn submit-btn" onClick={onAddClick}>
-              + Novo lançamento
-            </button>
-          )}
-        </div>
-
-        <div className="hub-transactions-search">
-          <div className="hub-transactions-search-row">
-            <input
-              type="search"
-              className="hub-transactions-search-input"
-              placeholder="Buscar por nome ou categoria…"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              aria-label="Buscar lançamentos"
-            />
-            <div className="hub-transactions-type-filter">
-              <button
-                type="button"
-                className={`calendar-filter-btn ${typeFilter === 'all' ? 'active' : ''}`}
-                onClick={() => setTypeFilter('all')}
-              >
-                Todos
-              </button>
-              <button
-                type="button"
-                className={`calendar-filter-btn ${typeFilter === 'expense' ? 'active' : ''}`}
-                onClick={() => setTypeFilter('expense')}
-              >
-                Despesas
-              </button>
-              <button
-                type="button"
-                className={`calendar-filter-btn ${typeFilter === 'income' ? 'active' : ''}`}
-                onClick={() => setTypeFilter('income')}
-              >
-                Receitas
-              </button>
-            </div>
-          </div>
-          <div className="hub-transactions-search-row hub-transactions-search-row--amounts">
-            <label className="hub-transactions-amount-field">
-              <span>Valor mín.</span>
-              <input
-                type="text"
-                inputMode="decimal"
-                placeholder="0,00"
-                value={minAmount}
-                onChange={(e) => setMinAmount(e.target.value)}
-                aria-label="Valor mínimo"
-              />
-            </label>
-            <label className="hub-transactions-amount-field">
-              <span>Valor máx.</span>
-              <input
-                type="text"
-                inputMode="decimal"
-                placeholder="0,00"
-                value={maxAmount}
-                onChange={(e) => setMaxAmount(e.target.value)}
-                aria-label="Valor máximo"
-              />
-            </label>
-            {hasActiveFilters ? (
-              <button type="button" className="text-btn hub-transactions-clear" onClick={clearFilters}>
-                Limpar filtros
-              </button>
-            ) : null}
-          </div>
-        </div>
-
-        <div className="history-list">
-          {filteredTransactions.length === 0 ? (
-            <div className="hub-empty hub-empty--center">
-              Ainda não há registros neste mês.
-              {canAddToProject && (
-                <button type="button" className="text-btn hub-empty-action" onClick={onAddClick}>Adicionar primeiro lançamento</button>
-              )}
-            </div>
-          ) : displayedTransactions.length === 0 ? (
-            <div className="hub-empty hub-empty--center">
-              Nenhum lançamento corresponde aos filtros.
-              <button type="button" className="text-btn hub-empty-action" onClick={clearFilters}>Limpar filtros</button>
-            </div>
-          ) : (
-            visibleTransactions.map(t => (
-              <div
-                key={t.id}
-                className={`history-item ${canAddToProject ? 'history-item--clickable' : ''}`}
-                onClick={canAddToProject ? () => onEdit?.(t) : undefined}
-                onKeyDown={canAddToProject ? (e) => { if (e.key === 'Enter') onEdit?.(t); } : undefined}
-                role={canAddToProject ? 'button' : undefined}
-                tabIndex={canAddToProject ? 0 : undefined}
-              >
-                <div className={`t-icon-box ${t.type}`}>
-                  <div className={t.type === 'expense' ? 'arrow-down' : 'arrow-up'} />
-                </div>
-                <div className="t-details">
-                  <span className="t-name">
-                    <span>{t.description}</span>
-                            {t.isRecurring ? <span title="Despesa Recorrente" style={{ marginLeft: 4, color: 'var(--primary-color)' }}>⟳</span> : null}
-                            {t.isInstallment && t.installments > 1 ? (
-                              <span className="installment-badge" title="Compra parcelada">
-                                {t.installmentNumber || 1}/{t.installments}x
-                              </span>
-                            ) : null}
-                  </span>
-                  <span className="t-meta">
-                    <span>{getTransactionCategoryLabel(t)}</span>
-                    {t.paymentMethod === 'card' && t.cardId && (
-                      <>
-                        <span> • </span>
-                        <span style={{ color: 'var(--text-highlight)', fontWeight: 600 }}>
-                          💳 {creditCards.find(c => c.id === t.cardId)?.name || 'Cartão'}
-                        </span>
-                      </>
-                    )}
-                    <span> • </span><span>{t.displayDate}</span>
-                    {t.createdByName ? (<><span> • </span><span>por {t.createdByName}</span></>) : null}
-                  </span>
-                </div>
-                <div className={`t-amount ${t.type}`}>
-                  <span>{t.type === 'expense' ? '− ' : '+ '}</span><span>R$ {formatMoney(t.amount)}</span>
-                </div>
-                {canDeleteInProject && (
-                  <button
-                    type="button"
-                    className="delete-btn-subtle"
-                    onClick={(e) => { e.stopPropagation(); onDelete(t.id); }}
-                    title="Remover"
-                  >
-                    ×
-                  </button>
-                )}
-              </div>
-            ))
-          )}
-        </div>
-        {displayedTransactions.length > listLimit ? (
-          <button
-            type="button"
-            className="text-btn hub-empty-action"
-            onClick={() => setListLimit((prev) => prev + 20)}
-          >
-            Carregar mais ({displayedTransactions.length - listLimit} restantes)
-          </button>
         ) : null}
       </section>
-    </main>
+    );
+  }
+
+  return (
+    <div className="home-grid">
+      <section className="panel" aria-labelledby="home-balance">
+        <h2 id="home-balance" className="muted-title">Saldo de {monthLabel}</h2>
+        <p className={`big num${balance < 0 ? ' neg' : ''}`}>{money(balance)}</p>
+        {totalIncome + totalExpense > 0 ? (
+          <div className="split" aria-hidden="true">
+            <i className="split-in" style={{ flexGrow: totalIncome || 0 }} />
+            <i className="split-out" style={{ flexGrow: totalExpense || 0 }} />
+          </div>
+        ) : null}
+        {used !== null ? <p className="muted">Você gastou {used}% do que entrou</p> : null}
+        <dl className="flow">
+          <div><dt>Entradas</dt><dd className="num in">+R$ {formatMoney(totalIncome)}</dd></div>
+          <div><dt>Saídas</dt><dd className="num out">{'\u2212'}R$ {formatMoney(totalExpense)}</dd></div>
+        </dl>
+        {next ? (
+          <p className="forecast">
+            <span>Previsão para {new Date(next.year, next.month - 1, 1).toLocaleDateString('pt-BR', { month: 'long' })}: <b className="num">{money(next.projectedBalance)}</b></span>
+            <RouteLink to="/analises/previsao" navigate={navigate} className="btn-link">Ver previsão</RouteLink>
+          </p>
+        ) : null}
+      </section>
+
+      <section className="panel" aria-labelledby="home-alerts">
+        <h2 id="home-alerts">Precisa de atenção</h2>
+        {alerts.length === 0 ? (
+          <p className="ok-line"><Icon name="check" /> Tudo em dia este mês</p>
+        ) : (
+          <ul className="alerts">
+            {alerts.map((a) => {
+              const content = <><span className={`alert-ico ${a.kind}`}><Icon name={a.icon} /></span><span>{a.text}</span><Icon name="right" small /></>;
+              return (
+                <li key={a.id}>
+                  {a.to
+                    ? <RouteLink to={a.to} navigate={navigate}>{content}</RouteLink>
+                    : <button type="button" onClick={onOpenBell}>{content}</button>}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <section className="panel" aria-labelledby="home-cats">
+        <h2 id="home-cats">Categorias e limites</h2>
+        {categories.length === 0 ? <p className="muted">Nenhuma despesa em {monthLabel}.</p> : (
+          <ul className="cats">
+            {categories.map((c) => (
+              <li key={c.name}>
+                <div className="cat-top">
+                  <b>{c.name}</b>
+                  <span className="num">{c.limit > 0 ? `R$ ${formatMoney(c.spent)} de R$ ${formatMoney(c.limit)}, ${c.percent}%` : `R$ ${formatMoney(c.spent)}`}</span>
+                </div>
+                <div className={`bar ${c.state}`} aria-hidden="true"><i style={{ width: `${Math.min(c.percent, 100)}%` }} /></div>
+                {STATE_WORD[c.state] ? <span className={`chip ${c.state}`}><Icon name="alert" small /> {STATE_WORD[c.state]}</span> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+        <RouteLink to="/planejar/orcamento" navigate={navigate} className="btn-link">Ver orçamento</RouteLink>
+      </section>
+
+      <section className="panel" aria-labelledby="home-latest">
+        <h2 id="home-latest">Últimos lançamentos</h2>
+        {latest.length === 0 ? <p className="muted">Nenhum lançamento em {monthLabel}.</p> : (
+          <ul className="tx-list">{latest.map((t) => <TransactionRow key={t.id} tx={t} onOpen={onOpen} />)}</ul>
+        )}
+        <RouteLink to="/lancamentos" navigate={navigate} className="btn-link">Ver todos</RouteLink>
+      </section>
+    </div>
   );
 }

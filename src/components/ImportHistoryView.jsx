@@ -85,14 +85,14 @@ export default function ImportHistoryView({
         && reconstructBatchesFromTransactions(transactions, undefined).length > 0
       ) {
         setPermissionHint(
-          `Nenhuma importação neste escopo (${scopeLabel}). Tente "Todas as minhas importações" — a importação pode ter sido feita em outro projeto ou no Geral.`
+          `Nenhuma importação neste escopo (${scopeLabel}). Tente "Todas as minhas importações" — a importação pode ter sido feita em outro projeto ou no Pessoal.`
         );
       }
     } catch (e) {
       const msg = e.message || 'Erro ao carregar histórico.';
       if (msg.includes('permission') || msg.includes('Permission')) {
         setError(
-          'Sem permissão para ler o histórico. Publique as regras Firestore: firebase deploy --only firestore:rules'
+          'Você não tem permissão para ler o histórico deste projeto.'
         );
       } else {
         setError(msg);
@@ -103,7 +103,7 @@ export default function ImportHistoryView({
       );
       if (reconstructed.length) {
         setBatches(reconstructed);
-        setPermissionHint('Exibindo lotes recuperados das transações (Firestore indisponível ou sem permissão).');
+        setPermissionHint('Exibindo lotes reconstruídos a partir dos lançamentos; o histórico completo não está disponível.');
       }
     } finally {
       setLoading(false);
@@ -202,7 +202,7 @@ export default function ImportHistoryView({
         <div className="card import-history-empty">
           Nenhuma importação registrada neste escopo.
           {scopeMode === 'current' ? (
-            <p className="import-hint">Se você importou no <strong>Geral</strong> ou em outro projeto, use &quot;Todas as minhas importações&quot;.</p>
+            <p className="import-hint">Se você importou no <strong>Pessoal</strong> ou em outro projeto, use &quot;Todas as minhas importações&quot;.</p>
           ) : null}
         </div>
       ) : (

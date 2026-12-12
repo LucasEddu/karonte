@@ -1,3 +1,4 @@
+import Icon from '../components/ui/Icon';
 import { useEffect, useMemo, useState } from 'react';
 import { getActivityLogsByScope } from '../services/activityService.js';
 import { filterActivityLogs, formatRelativeTime } from '../utils/activityLog.js';
@@ -12,13 +13,13 @@ const FILTERS = [
 ];
 
 const ICONS = {
-  transaction: '💰',
-  task: '☑',
-  project: '👥',
-  import: '📄',
-  budget: '📊',
-  credit_card: '💳',
-  other: '•',
+  transaction: 'list',
+  task: 'task',
+  project: 'users',
+  import: 'import',
+  budget: 'chart',
+  credit_card: 'card',
+  other: 'check',
 };
 
 export default function ActivityFeedView({
@@ -42,7 +43,7 @@ export default function ActivityFeedView({
   const filtered = useMemo(() => filterActivityLogs(logs, filter), [logs, filter]);
 
   return (
-    <main className="main-content activity-view">
+    <div className="main-content activity-view">
       <div className="card activity-header">
         <h2>Atividades</h2>
         <p className="activity-context">
@@ -72,7 +73,7 @@ export default function ActivityFeedView({
         <ul className="activity-list card">
           {filtered.map((log) => (
             <li key={log.id} className="activity-item">
-              <span className="activity-icon">{ICONS[log.entityType] || ICONS.other}</span>
+              <span className="activity-icon"><Icon name={ICONS[log.entityType] || ICONS.other} small /></span>
               <div className="activity-body">
                 <p className="activity-message">{log.message}</p>
                 <span className="activity-meta">
@@ -83,6 +84,6 @@ export default function ActivityFeedView({
           ))}
         </ul>
       )}
-    </main>
+    </div>
   );
 }

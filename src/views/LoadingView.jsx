@@ -1,11 +1,11 @@
 export default function LoadingView() {
   return (
-    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', flexDirection: 'column', color: 'var(--text-primary)' }}>
+    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', flexDirection: 'column', color: 'var(--ink)' }}>
       <div
         className="spinner"
         style={{
-          border: '3px solid var(--border-color)',
-          borderTopColor: 'var(--primary-color)',
+          border: '3px solid var(--line)',
+          borderTopColor: 'var(--accent)',
           borderRadius: '50%',
           width: 40,
           height: 40,

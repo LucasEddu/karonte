@@ -65,5 +65,5 @@ export const mergeImportBatches = (firestoreBatches = [], reconstructed = []) =>
 
 export const getScopeLabel = (activeProjectId, activeProjectName) => {
   if (activeProjectId) return activeProjectName || 'Projeto ativo';
-  return 'Geral (pessoal)';
+  return 'Pessoal';
 };

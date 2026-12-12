@@ -79,11 +79,11 @@ export default function PeriodComparisonView({
   );
 
   return (
-    <main className="main-content analytics-view comparison-view">
+    <div className="main-content analytics-view comparison-view">
       <section className="card analytics-toolbar">
         <div className="analytics-toolbar-row">
           <span className="analytics-scope-label">
-            {activeProjectId ? 'Projeto ativo' : 'Geral (pessoal)'}
+            {activeProjectId ? 'Projeto ativo' : 'Pessoal'}
           </span>
           <div className="analytics-filter-group">
             {PRESETS.map((p) => (
@@ -157,10 +157,10 @@ export default function PeriodComparisonView({
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={result.chartCategories} barCategoryGap="20%" margin={{ top: 10, right: 8, left: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} vertical={false} />
-                  <XAxis dataKey="name" stroke="var(--text-tertiary)" fontSize={10} tickLine={false} axisLine={false} />
-                  <YAxis stroke="var(--text-tertiary)" fontSize={10} tickFormatter={(v) => `R$${(v / 1000).toFixed(0)}k`} tickLine={false} axisLine={false} width={42} />
+                  <XAxis dataKey="name" stroke="var(--ink-subtle)" fontSize={10} tickLine={false} axisLine={false} />
+                  <YAxis stroke="var(--ink-subtle)" fontSize={10} tickFormatter={(v) => `R$${(v / 1000).toFixed(0)}k`} tickLine={false} axisLine={false} width={42} />
                   <RechartsTooltip contentStyle={chartTooltipStyle} formatter={(v) => `R$ ${formatMoney(v)}`} />
-                  <Legend iconType="circle" wrapperStyle={{ fontSize: 10 }} />
+                  <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
                   <Bar dataKey="periodA" name={`Período A (${periods.periodA.label})`} fill={chartTheme.palette[1]} radius={[4, 4, 0, 0]} maxBarSize={28} />
                   <Bar dataKey="periodB" name={`Período B (${periods.periodB.label})`} fill={chartTheme.palette[0]} radius={[4, 4, 0, 0]} maxBarSize={28} />
                 </BarChart>
@@ -214,6 +214,6 @@ export default function PeriodComparisonView({
           </div>
         </article>
       </section>
-    </main>
+    </div>
   );
 }

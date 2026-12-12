@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import Layer from '../ui/Layer';
 export default function BudgetModal({
   open,
   categoryName,
@@ -6,15 +8,12 @@ export default function BudgetModal({
   onClose,
   onConfirm,
 }) {
+  const [initial] = useState(value);
   if (!open) return null;
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="budget-modal-card" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <h3>Limite para {categoryName}</h3>
-          <button type="button" className="chat-close-btn" onClick={onClose}>×</button>
-        </div>
+    <Layer variant="modal" title={`Limite para ${categoryName}`} onClose={onClose} dirty={value !== initial}>
+      <div className="budget-modal-card">
         <div className="modal-body">
           <p className="modal-subtitle">Defina o teto de gastos mensal para esta categoria.</p>
           <div className="budget-input-wrapper">
@@ -36,6 +35,6 @@ export default function BudgetModal({
           <button type="button" className="btn-confirm" onClick={onConfirm}>Salvar Limite</button>
         </div>
       </div>
-    </div>
+    </Layer>
   );
 }

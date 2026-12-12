@@ -1,155 +1,5 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-
-:root,
-[data-theme="dark"] {
-  color-scheme: dark;
-
-  /* Surfaces */
-  --bg-color: #0b1018;
-  --surface-color: #121a26;
-  --surface-elevated: #182030;
-  --sidebar-bg: #090d14;
-  --bg-secondary: #151f2e;
-
-  /* Borders */
-  --border-color: #243044;
-  --border-light: rgba(36, 48, 68, 0.55);
-  --border-medium: rgba(36, 48, 68, 0.85);
-
-  /* Typography */
-  --text-primary: #e8eef6;
-  --text-secondary: #8fa3bc;
-  --text-tertiary: #5c7089;
-  --text-highlight: #2dd4bf;
-
-  /* Brand */
-  --primary-color: #14b8a6;
-  --primary-bg: rgba(20, 184, 166, 0.14);
-  --primary-text: #ffffff;
-  --primary-glow: rgba(20, 184, 166, 0.22);
-  --primary-subtle: rgba(20, 184, 166, 0.08);
-  --primary-muted: rgba(20, 184, 166, 0.05);
-  --balance-color: #2dd4bf;
-  --accent-warm: #38bdf8;
-
-  /* Inputs */
-  --input-bg: #1a2436;
-  --input-focus-bg: #223048;
-  --input-border: rgba(143, 163, 188, 0.35);
-
-  /* Semantic */
-  --success-color: #22c55e;
-  --success-bg: rgba(34, 197, 94, 0.12);
-  --danger-color: #f43f5e;
-  --danger-bg: rgba(244, 63, 94, 0.12);
-  --danger-border: rgba(244, 63, 94, 0.35);
-  --warning-color: #f59e0b;
-
-  /* Categories */
-  --cat-alimentacao-fill: #22c55e;
-  --cat-alimentacao-track: rgba(34, 197, 94, 0.18);
-  --cat-moradia-fill: #14b8a6;
-  --cat-moradia-track: rgba(20, 184, 166, 0.18);
-  --cat-lazer-fill: #f43f5e;
-  --cat-lazer-track: rgba(244, 63, 94, 0.18);
-
-  /* Charts */
-  --chart-balance: #14b8a6;
-  --chart-income: #22c55e;
-  --chart-expense: #f43f5e;
-  --chart-tooltip-bg: #121a26;
-  --chart-tooltip-border: #243044;
-  --chart-grid: rgba(143, 163, 188, 0.1);
-  --chart-label-line: rgba(143, 163, 188, 0.25);
-  --chart-1: #14b8a6;
-  --chart-2: #22c55e;
-  --chart-3: #f43f5e;
-  --chart-4: #f59e0b;
-  --chart-5: #8b5cf6;
-  --chart-6: #38bdf8;
-
-  /* Chat */
-  --chat-bg: #0b1018;
-  --chat-bot-bubble: #121a26;
-  --chat-bot-border: #243044;
-  --chat-user-bubble: #0d9488;
-  --chat-user-text: #e8eef6;
-
-  /* Effects */
-  --shadow-card: 0 4px 24px rgba(0, 0, 0, 0.28);
-  --shadow-float: 0 12px 40px rgba(0, 0, 0, 0.45);
-  --hover-overlay: rgba(255, 255, 255, 0.04);
-}
-
-[data-theme="light"] {
-  color-scheme: light;
-
-  --bg-color: #f0f4f8;
-  --surface-color: #ffffff;
-  --surface-elevated: #ffffff;
-  --sidebar-bg: #e8eef4;
-  --bg-secondary: #e2e8f0;
-
-  --border-color: #d0dae6;
-  --border-light: rgba(208, 218, 230, 0.65);
-  --border-medium: rgba(208, 218, 230, 0.95);
-
-  --text-primary: #0f1729;
-  --text-secondary: #475569;
-  --text-tertiary: #64748b;
-  --text-highlight: #0d9488;
-
-  --primary-color: #0d9488;
-  --primary-bg: rgba(13, 148, 136, 0.12);
-  --primary-text: #ffffff;
-  --primary-glow: rgba(13, 148, 136, 0.2);
-  --primary-subtle: rgba(13, 148, 136, 0.08);
-  --primary-muted: rgba(13, 148, 136, 0.05);
-  --balance-color: #0d9488;
-  --accent-warm: #0284c7;
-
-  --input-bg: #ffffff;
-  --input-focus-bg: #f8fafc;
-  --input-border: #cbd5e1;
-
-  --success-color: #16a34a;
-  --success-bg: #ecfdf5;
-  --danger-color: #e11d48;
-  --danger-bg: #fff1f2;
-  --danger-border: rgba(225, 29, 72, 0.35);
-  --warning-color: #d97706;
-
-  --cat-alimentacao-fill: #16a34a;
-  --cat-alimentacao-track: #dcfce7;
-  --cat-moradia-fill: #0d9488;
-  --cat-moradia-track: #ccfbf1;
-  --cat-lazer-fill: #e11d48;
-  --cat-lazer-track: #ffe4e6;
-
-  --chart-balance: #0d9488;
-  --chart-income: #16a34a;
-  --chart-expense: #e11d48;
-  --chart-tooltip-bg: #ffffff;
-  --chart-tooltip-border: #d0dae6;
-  --chart-grid: rgba(100, 116, 139, 0.15);
-  --chart-label-line: rgba(100, 116, 139, 0.35);
-  --chart-1: #0d9488;
-  --chart-2: #16a34a;
-  --chart-3: #e11d48;
-  --chart-4: #d97706;
-  --chart-5: #7c3aed;
-  --chart-6: #0284c7;
-
-  --chat-bg: #f0f4f8;
-  --chat-bot-bubble: #ffffff;
-  --chat-bot-border: #d0dae6;
-  --chat-user-bubble: #0d9488;
-  --chat-user-text: #ffffff;
-
-  --shadow-card: 0 4px 20px rgba(15, 23, 41, 0.06);
-  --shadow-float: 0 12px 32px rgba(15, 23, 41, 0.12);
-  --hover-overlay: rgba(15, 23, 41, 0.04);
-}
+/* Karonte: base global. Tokens, fontes e temas ficam em styles/tokens.css (docs/design-system.md). */
+@import './styles/tokens.css';
 
 *,
 *::before,
@@ -157,13 +7,6 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
-  transition:
-    background-color 200ms linear,
-    color 200ms linear,
-    border-color 200ms linear,
-    fill 200ms linear,
-    stroke 200ms linear,
-    box-shadow 200ms linear;
 }
 
 html {
@@ -171,13 +14,20 @@ html {
 }
 
 body {
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-  background-color: var(--bg-color);
-  color: var(--text-primary);
+  font-family: var(--font-text);
+  background-color: var(--bg);
+  color: var(--ink);
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   min-height: 100vh;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  text-wrap: balance;
 }
 
 button,
@@ -188,7 +38,75 @@ textarea {
   color: inherit;
 }
 
+/* Campos nunca abaixo de 16px (o iOS dá zoom ao focar). */
+input:not([type='checkbox']):not([type='radio']):not([type='range']),
+select,
+textarea {
+  font-size: 1rem;
+}
+
+/* Foco visível em todo elemento interativo (anel de 2px, deslocado 2px). */
+:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: var(--focus-offset);
+}
+
+a,
+button,
+[role='button'],
+select,
+input,
+textarea,
+label {
+  touch-action: manipulation;
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}
+
 ::selection {
-  background-color: var(--primary-color);
-  color: var(--primary-text);
+  background-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.ic {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.ic-s {
+  width: 20px;
+  height: 20px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

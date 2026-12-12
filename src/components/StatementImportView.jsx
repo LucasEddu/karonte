@@ -1,3 +1,4 @@
+import Icon from './ui/Icon';
 import React, { useState, useCallback, useMemo, useRef } from 'react';
 import {
   validateStatementFile,
@@ -491,7 +492,7 @@ export default function StatementImportView({
         <p>Você não tem permissão para adicionar lançamentos neste projeto.</p>
       </div>
     );
-    return embedded ? denied : <main className="import-view main-content">{denied}</main>;
+    return embedded ? denied : <div className="import-view main-content">{denied}</div>;
   }
 
   const content = (
@@ -568,7 +569,7 @@ export default function StatementImportView({
           className="import-file-input"
           onChange={handleFileInput}
         />
-        <span className="import-dropzone-icon">📄</span>
+        <span className="import-dropzone-icon"><Icon name="import" /></span>
         <p className="import-dropzone-title">Clique ou arraste arquivos aqui</p>
         <p className="import-dropzone-sub">PDF, CSV, XLS/XLSX, OFX — múltiplos arquivos suportados</p>
       </div>
@@ -764,5 +765,5 @@ export default function StatementImportView({
     </>
   );
 
-  return embedded ? content : <main className="import-view main-content">{content}</main>;
+  return embedded ? content : <div className="import-view main-content">{content}</div>;
 }

@@ -1,3 +1,4 @@
+import Layer from '../ui/Layer';
 import { formatMoney, parseMoneyInput } from '../../utils/money';
 
 export default function PaymentModal({
@@ -26,12 +27,8 @@ export default function PaymentModal({
   };
 
   return (
-    <div className="modal-overlay" onClick={resetClose}>
-      <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <h2>Registrar pagamento</h2>
-          <button type="button" className="close-btn" onClick={resetClose}>✕</button>
-        </div>
+    <Layer variant="modal" title="Registrar pagamento" onClose={resetClose} dirty={Boolean(amountInput || parcelasInput)}>
+      <div className="modal-content">
         <p className="modal-subtitle">
           Abater valor em &quot;{task.title}&quot;. Valor pago até agora: R$ {formatMoney(Number(task.paidAmount) || 0)} de R$ {formatMoney(meta)}.
         </p>
@@ -55,12 +52,12 @@ export default function PaymentModal({
                 autoFocus
               />
               {parcelaValue > 0 && parcelasNow > 0 ? (
-                <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginTop: 4 }}>
+                <div style={{ fontSize: 12, color: 'var(--ink-subtle)', marginTop: 4 }}>
                   Valor abatido: R$ {formatMoney(parcelasNow * parcelaValue)}
                 </div>
               ) : (
                 parcelas <= 0 ? (
-                  <div style={{ fontSize: 11, color: 'var(--danger-color)', marginTop: 4 }}>
+                  <div style={{ fontSize: 12, color: 'var(--danger)', marginTop: 4 }}>
                     Esta despesa não tem parcelas definidas.
                   </div>
                 ) : null
@@ -91,6 +88,6 @@ export default function PaymentModal({
           </button>
         </div>
       </div>
-    </div>
+    </Layer>
   );
 }

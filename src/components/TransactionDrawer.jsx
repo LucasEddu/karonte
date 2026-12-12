@@ -1,4 +1,5 @@
-import React from 'react';
+import { useState } from 'react';
+import Layer from './ui/Layer';
 
 export default function TransactionDrawer({
   open,
@@ -30,21 +31,17 @@ export default function TransactionDrawer({
   expenseCategories,
   incomeCategories,
   creditCards,
-  showCatManager,
-  setShowCatManager,
-  customCategories,
-  handleRemoveCustomCategory,
-  newCatName,
-  setNewCatName,
-  newCatType,
-  setNewCatType,
-  newCatClassification,
-  setNewCatClassification,
-  handleAddCustomCategory,
-  catSaving,
-  canEditCategories = true,
+  readOnly = false,
+  saving = false,
+  error = '',
+  onDelete,
 }) {
+  // Snapshot of the form when it opened, to know whether there is something to discard.
+  const snapshot = JSON.stringify([transactionDate, description, amount, type, category, paymentMethod, selectedCardId, isRecurring, isInstallment]);
+  const [initial] = useState(snapshot);
   if (!open) return null;
+  const dirty = !readOnly && snapshot !== initial;
+  const title = readOnly ? 'Detalhes do lançamento' : isEdit ? 'Editar lançamento' : 'Novo lançamento';
 
   const totalInstallments = parseInt(installmentTotal, 10) || 2;
   const installmentOptions = Array.from({ length: 23 }, (_, i) => i + 2);
@@ -83,18 +80,13 @@ export default function TransactionDrawer({
   };
 
   return (
-    <div className="transaction-drawer-overlay" onClick={onClose}>
-      <aside className="transaction-drawer" onClick={(e) => e.stopPropagation()}>
-        <div className="transaction-drawer-header">
-          <h3>{isEdit ? 'Editar lançamento' : 'Novo lançamento'}</h3>
-          <button type="button" className="chat-close-btn" onClick={onClose} aria-label="Fechar">×</button>
-        </div>
-
-        <div className="transaction-drawer-body">
+    <Layer variant="modal" title={title} onClose={onClose} dirty={dirty}>
+        <div>
           <form onSubmit={onSubmit} className="transaction-drawer-form">
+            <fieldset className="plain" disabled={readOnly}>
             <div className="form-group">
-              <label>Data</label>
-              <input
+              <label htmlFor="tx-f1">Data</label>
+              <input id="tx-f1"
                 type="date"
                 value={transactionDate}
                 onChange={(e) => setTransactionDate(e.target.value)}
@@ -103,13 +95,13 @@ export default function TransactionDrawer({
             </div>
 
             <div className="form-group">
-              <label>Descrição</label>
-              <input type="text" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Ex: Conta de Luz" required />
+              <label htmlFor="tx-f2">Descrição</label>
+              <input id="tx-f2" type="text" value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Ex: Conta de Luz" required />
             </div>
 
             <div className="form-group">
-              <label>{isInstallment && type === 'expense' ? 'Valor da parcela (R$)' : 'Valor (R$)'}</label>
-              <input type="text" value={amount} onChange={handleAmountChange} placeholder="0,00" required />
+              <label htmlFor="tx-f3">{isInstallment && type === 'expense' ? 'Valor da parcela (R$)' : 'Valor (R$)'}</label>
+              <input id="tx-f3" type="text" value={amount} onChange={handleAmountChange} inputMode="decimal" autoComplete="off" placeholder="0,00" required />
               {isInstallment && type === 'expense' && amount && (
                 <span className="installment-hint">
                   Total da compra: R$ {(() => {
@@ -124,16 +116,16 @@ export default function TransactionDrawer({
 
             <div className="form-row-2">
               <div className="form-group">
-                <label>Tipo</label>
-                <select value={type} onChange={(e) => handleTypeChange(e.target.value)}>
+                <label htmlFor="tx-f4">Tipo</label>
+                <select id="tx-f4" value={type} onChange={(e) => handleTypeChange(e.target.value)}>
                   <option value="expense">Despesa</option>
                   <option value="income">Receita</option>
                 </select>
               </div>
 
               <div className="form-group">
-                <label>Categoria</label>
-                <select value={category} onChange={(e) => setCategory(e.target.value)} required>
+                <label htmlFor="tx-f5">Categoria</label>
+                <select id="tx-f5" value={category} onChange={(e) => setCategory(e.target.value)} required>
                   <option value="" disabled>Selecione</option>
                   {(type === 'expense' ? expenseCategories : incomeCategories).map(cat => (
                     <option key={cat} value={cat}>{cat}</option>
@@ -145,20 +137,20 @@ export default function TransactionDrawer({
             {type === 'expense' && (
               <>
                 <div className="form-group">
-                  <label>Forma de Pagamento</label>
-                  <select value={paymentMethod} onChange={(e) => { setPaymentMethod(e.target.value); if (e.target.value !== 'card') setSelectedCardId(''); }}>
-                    <option value="avulsa">Compra Avulsa</option>
+                  <label htmlFor="tx-f6">Forma de Pagamento</label>
+                  <select id="tx-f6" value={paymentMethod} onChange={(e) => { setPaymentMethod(e.target.value); if (e.target.value !== 'card') setSelectedCardId(''); }}>
+                    <option value="avulsa">À vista</option>
                     <option value="card">Cartão de Crédito</option>
                   </select>
                 </div>
 
                 {paymentMethod === 'card' && (
                   <div className="form-group">
-                    <label>Escolher Cartão</label>
-                    <select value={selectedCardId} onChange={(e) => setSelectedCardId(e.target.value)} required>
+                    <label htmlFor="tx-f7">Escolher Cartão</label>
+                    <select id="tx-f7" value={selectedCardId} onChange={(e) => setSelectedCardId(e.target.value)} required>
                       <option value="" disabled>Selecione o cartão</option>
                       {creditCards.length === 0 ? (
-                        <option value="" disabled>Cadastre cartões em Orçamentos</option>
+                        <option value="" disabled>Cadastre cartões em Planejar, Cartões</option>
                       ) : (
                         creditCards.map(card => (
                           <option key={card.id} value={card.id}>{card.name}</option>
@@ -183,16 +175,16 @@ export default function TransactionDrawer({
                   <>
                     <div className="form-row-2">
                       <div className="form-group">
-                        <label>Total de parcelas</label>
-                        <select value={installmentTotal} onChange={e => handleInstallmentTotalChange(e.target.value)}>
+                        <label htmlFor="tx-f8">Total de parcelas</label>
+                        <select id="tx-f8" value={installmentTotal} onChange={e => handleInstallmentTotalChange(e.target.value)}>
                           {installmentOptions.map(n => (
                             <option key={n} value={String(n)}>{n}x</option>
                           ))}
                         </select>
                       </div>
                       <div className="form-group">
-                        <label>Parcela atual</label>
-                        <select value={installmentCurrent} onChange={e => setInstallmentCurrent(e.target.value)}>
+                        <label htmlFor="tx-f9">Parcela atual</label>
+                        <select id="tx-f9" value={installmentCurrent} onChange={e => setInstallmentCurrent(e.target.value)}>
                           {currentInstallmentOptions.map(n => (
                             <option key={n} value={String(n)}>{n}ª parcela</option>
                           ))}
@@ -232,80 +224,18 @@ export default function TransactionDrawer({
               </div>
             )}
 
-            <button type="submit" className="submit-btn transaction-drawer-submit">
-              {isEdit ? 'Salvar alterações' : 'Registrar lançamento'}
-            </button>
+            </fieldset>
+            {error ? <p className="field-error" role="alert">{error}</p> : null}
+            {readOnly ? null : (
+              <button type="submit" className="btn btn-primary transaction-drawer-submit" disabled={saving} aria-busy={saving}>
+                {saving ? 'Salvando…' : isEdit ? 'Salvar alterações' : 'Registrar lançamento'}
+              </button>
+            )}
+            {isEdit && onDelete ? (
+              <button type="button" className="btn-link danger" onClick={onDelete}>Excluir lançamento</button>
+            ) : null}
           </form>
-
-          {canEditCategories ? (
-          <>
-          <div className="cat-manager-toggle" onClick={() => setShowCatManager(!showCatManager)}>
-            <span>{showCatManager ? '▾' : '▸'} Gerenciar categorias personalizadas</span>
-          </div>
-
-          {showCatManager && (
-            <div className="cat-manager-content">
-              <div className="cat-list-wrapper">
-                <div>
-                  <h4>Despesas</h4>
-                  <div className="cat-chips">
-                    {customCategories.expense.length === 0 ? <span className="no-cats">Nenhuma personalizada</span> : null}
-                    {customCategories.expense.map(cat => {
-                      const label = typeof cat === 'string' ? cat : cat.name;
-                      return (
-                      <span key={label} className="cat-chip">
-                        <span>{label}</span> <button type="button" onClick={() => handleRemoveCustomCategory(label, 'expense')}>×</button>
-                      </span>
-                    );})}
-                  </div>
-                </div>
-                <div style={{ marginTop: 15 }}>
-                  <h4>Receitas</h4>
-                  <div className="cat-chips">
-                    {customCategories.income.length === 0 ? <span className="no-cats">Nenhuma personalizada</span> : null}
-                    {customCategories.income.map(cat => {
-                      const label = typeof cat === 'string' ? cat : cat.name;
-                      return (
-                      <span key={label} className="cat-chip">
-                        <span>{label}</span> <button type="button" onClick={() => handleRemoveCustomCategory(label, 'income')}>×</button>
-                      </span>
-                    );})}
-                  </div>
-                </div>
-              </div>
-
-              <div className="cat-add-form">
-                <input
-                  type="text"
-                  placeholder="Nome da categoria..."
-                  value={newCatName}
-                  onChange={e => setNewCatName(e.target.value)}
-                  onKeyPress={e => e.key === 'Enter' && handleAddCustomCategory()}
-                />
-                <select value={newCatType} onChange={e => setNewCatType(e.target.value)}>
-                  <option value="expense">Despesa</option>
-                  <option value="income">Receita</option>
-                </select>
-                {newCatType === 'expense' && (
-                  <div className="cat-classify-group">
-                    <label>Classificar (50-30-20):</label>
-                    <select value={newCatClassification} onChange={e => setNewCatClassification(e.target.value)}>
-                      <option value="needs">Necessidades (50%)</option>
-                      <option value="wants">Desejos (30%)</option>
-                      <option value="savings">Poupança/Investimento (20%)</option>
-                    </select>
-                  </div>
-                )}
-                <button type="button" onClick={handleAddCustomCategory} disabled={catSaving || !newCatName.trim()}>
-                  {catSaving ? '...' : '+'}
-                </button>
-              </div>
-            </div>
-          )}
-          </>
-          ) : null}
         </div>
-      </aside>
-    </div>
+    </Layer>
   );
 }

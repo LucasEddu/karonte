@@ -20,6 +20,7 @@ export default function SavingsSimulatorView({
   totalExpense = 0,
   currentUser,
   activeProjectId,
+  canSave = true,
   formatMoney,
 }) {
   const targets = useMemo(
@@ -119,7 +120,7 @@ export default function SavingsSimulatorView({
   };
 
   return (
-    <main className="main-content simulator-view">
+    <div className="main-content simulator-view">
       <div className="card simulator-intro">
         <h2>Simulador de Economia</h2>
         <p>
@@ -303,12 +304,13 @@ export default function SavingsSimulatorView({
                 </div>
               </div>
 
-              <div className="simulator-save">
+              <div className="simulator-save" hidden={!canSave}>
                 <h4>Salvar simulação (opcional)</h4>
                 <div className="simulator-save-row">
                   <input
                     type="text"
                     placeholder="Nome do cenário"
+                    aria-label="Nome do cenário"
                     value={scenarioName}
                     onChange={(e) => setScenarioName(e.target.value)}
                   />
@@ -327,6 +329,6 @@ export default function SavingsSimulatorView({
           )}
         </div>
       </div>
-    </main>
+    </div>
   );
 }

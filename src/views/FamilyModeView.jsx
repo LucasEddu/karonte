@@ -82,17 +82,17 @@ export default function FamilyModeView({
 
   if (!activeProject || activeProject.projectType !== 'family') {
     return (
-      <main className="main-content family-view">
+      <div className="main-content family-view">
         <div className="card">
           <h2>Modo Família</h2>
           <p>Selecione um projeto do tipo Família para ver o painel familiar.</p>
         </div>
-      </main>
+      </div>
     );
   }
 
   return (
-    <main className="main-content family-view">
+    <div className="main-content family-view">
       <div className="card family-header">
         <div>
           <h2>Modo Família</h2>
@@ -100,7 +100,7 @@ export default function FamilyModeView({
             {activeProject.name} • {getProjectTypeLabel(activeProject.projectType)}
           </p>
         </div>
-        <span className="family-badge">👨‍👩‍👧‍👦 {members.length} membro(s)</span>
+        <span className="family-badge">{members.length} membro(s)</span>
       </div>
 
       {insights.length > 0 ? (
@@ -263,6 +263,6 @@ export default function FamilyModeView({
           )}
         </section>
       </div>
-    </main>
+    </div>
   );
 }

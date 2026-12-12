@@ -37,7 +37,7 @@ export default function CashFlowForecastView({
   const nextMonth = forecast.months[0];
 
   return (
-    <main className="main-content analytics-view cashflow-view">
+    <div className="main-content analytics-view cashflow-view">
       <section className="analytics-summary">
         <article className="analytics-summary-card card">
           <span>Receitas previstas</span>
@@ -49,7 +49,7 @@ export default function CashFlowForecastView({
         </article>
         <article className="analytics-summary-card card">
           <span>Saldo previsto</span>
-          <strong style={{ color: forecast.summary.totalProjectedBalance >= 0 ? 'var(--success-color)' : 'var(--danger-color)' }}>
+          <strong style={{ color: forecast.summary.totalProjectedBalance >= 0 ? 'var(--success)' : 'var(--danger)' }}>
             R$ {formatMoney(forecast.summary.totalProjectedBalance)}
           </strong>
         </article>
@@ -62,7 +62,7 @@ export default function CashFlowForecastView({
       <section className="card analytics-toolbar">
         <div className="analytics-toolbar-row">
           <span className="analytics-scope-label">
-            {activeProjectId ? 'Projeto ativo' : 'Geral (pessoal)'}
+            {activeProjectId ? 'Projeto ativo' : 'Pessoal'}
           </span>
           <div className="analytics-filter-group">
             {HORIZON_OPTIONS.map((opt) => (
@@ -86,10 +86,10 @@ export default function CashFlowForecastView({
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={forecast.chartData} margin={{ top: 10, right: 8, left: 0, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={chartTheme.grid} vertical={false} />
-                <XAxis dataKey="name" stroke="var(--text-tertiary)" fontSize={10} tickLine={false} axisLine={false} />
-                <YAxis stroke="var(--text-tertiary)" fontSize={10} tickFormatter={(v) => `R$${(v / 1000).toFixed(0)}k`} tickLine={false} axisLine={false} width={42} />
+                <XAxis dataKey="name" stroke="var(--ink-subtle)" fontSize={10} tickLine={false} axisLine={false} />
+                <YAxis stroke="var(--ink-subtle)" fontSize={10} tickFormatter={(v) => `R$${(v / 1000).toFixed(0)}k`} tickLine={false} axisLine={false} width={42} />
                 <RechartsTooltip contentStyle={chartTooltipStyle} formatter={(v) => `R$ ${formatMoney(v)}`} />
-                <Legend iconType="circle" wrapperStyle={{ fontSize: 10 }} />
+                <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} />
                 <Line type="monotone" dataKey="Receitas" stroke={chartTheme.income} strokeWidth={2} dot={{ r: 3 }} />
                 <Line type="monotone" dataKey="Despesas" stroke={chartTheme.expense} strokeWidth={2} dot={{ r: 3 }} />
                 <Line type="monotone" dataKey="Saldo" stroke={chartTheme.balance} strokeWidth={2.5} dot={{ r: 3 }} />
@@ -161,7 +161,7 @@ export default function CashFlowForecastView({
                     <td>{m.label}/{m.year}</td>
                     <td>R$ {formatMoney(m.projectedIncome)}</td>
                     <td>R$ {formatMoney(m.projectedExpenses)}</td>
-                    <td style={{ color: m.projectedBalance >= 0 ? 'var(--success-color)' : 'var(--danger-color)' }}>
+                    <td style={{ color: m.projectedBalance >= 0 ? 'var(--success)' : 'var(--danger)' }}>
                       R$ {formatMoney(m.projectedBalance)}
                     </td>
                   </tr>
@@ -171,6 +171,6 @@ export default function CashFlowForecastView({
           </div>
         </article>
       </section>
-    </main>
+    </div>
   );
 }

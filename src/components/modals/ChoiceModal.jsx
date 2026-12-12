@@ -1,4 +1,6 @@
+import useEscape from '../ui/useEscape.js';
 export default function ChoiceModal({ request, onChoose, onCancel }) {
+  useEscape(Boolean(request), onCancel);
   if (!request) return null;
   return (
     <div className="modal-overlay" onClick={onCancel}>
@@ -14,7 +16,7 @@ export default function ChoiceModal({ request, onChoose, onCancel }) {
               key={opt.id}
               type="button"
               className="submit-btn"
-              style={opt.danger ? { background: 'var(--danger-color)' } : undefined}
+              style={opt.danger ? { background: 'var(--danger)' } : undefined}
               onClick={() => onChoose(opt.id)}
             >
               {opt.label}
