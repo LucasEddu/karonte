@@ -1,5 +1,6 @@
-import { getRecurringRoots, hasRecurrenceForMonth } from '../services/recurrenceService.js';
-import { getTransactionCategoryLabel } from './financeCalculations.js';
+import { getRecurringRoots, hasRecurrenceForMonth, isMonthSkipped, isSeriesEnded } from './recurrence.js';
+import { getLegacyInstallmentProjections } from './installments.js';
+import { getTransactionCategoryLabel, getCardInvoiceStats } from './financeCalculations.js';
 import { computeParcelaValue, computeParcelasPagas } from './taskCalculations.js';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -56,59 +57,38 @@ const buildTransactionEvent = (tx, status = 'confirmed') => ({
   metadata: { transaction: tx },
 });
 
-const buildInstallmentForecastEvents = (transactions, month, year) => {
-  const events = [];
-  const roots = transactions.filter(
-    (t) => t.isInstallment && t.installments > 1 && t.installmentNumber
-  );
-
-  for (const root of roots) {
-    const total = Number(root.installments) || 0;
-    const current = Number(root.installmentNumber) || 1;
-    const rootDate = new Date(root.date);
-
-    for (let n = current + 1; n <= total; n += 1) {
-      const forecastDate = addMonths(rootDate, n - current);
-      const fy = forecastDate.getFullYear();
-      const fm = forecastDate.getMonth() + 1;
-      if (!monthInRange(fy, fm, month, year)) continue;
-
-      const duplicate = transactions.some((t) => {
-        if (t.parentId !== root.id && t.id !== root.id) return false;
-        const d = new Date(t.date);
-        return d.getFullYear() === fy && d.getMonth() + 1 === fm;
-      });
-      if (duplicate) continue;
-
-      events.push({
-        id: `inst-${root.id}-${n}`,
-        type: 'installment',
-        title: `${root.description} (${n}/${total})`,
-        amount: Number(root.amount) || 0,
-        date: forecastDate,
-        categoryName: getTransactionCategoryLabel(root),
-        sourceId: root.id,
-        projectId: root.projectId || null,
-        status: 'forecast',
-        metadata: { installmentNumber: n, installments: total },
-      });
-    }
-  }
-  return events;
-};
+// Only LEGACY installments are projected (see utils/installments.js). Installments saved by the
+// new model are real transactions and already appear as normal events.
+const buildInstallmentForecastEvents = (transactions, month, year) =>
+  getLegacyInstallmentProjections(transactions)
+    .filter((p) => monthInRange(p.year, p.month, month, year))
+    .map((p) => ({
+      id: `inst-${p.rootId}-${p.installmentNumber}`,
+      type: 'installment',
+      title: p.description,
+      amount: p.amount,
+      date: p.date,
+      categoryName: getTransactionCategoryLabel(p.root),
+      sourceId: p.rootId,
+      projectId: p.root.projectId || null,
+      status: 'forecast',
+      metadata: { installmentNumber: p.installmentNumber, installments: p.installments },
+    }));
 
 const buildRecurringForecastEvents = (transactions, userId, month, year) => {
   const events = [];
   const roots = getRecurringRoots(transactions, userId);
 
   for (const root of roots) {
-    if (hasRecurrenceForMonth(transactions, root.id, year, month)) continue;
+    if (hasRecurrenceForMonth(transactions, root.id, year, month, root.userId)) continue;
+    if (isMonthSkipped(root, year, month) || isSeriesEnded(root, year, month)) continue;
 
     const rootDate = new Date(root.date);
     const day = Math.min(rootDate.getDate(), new Date(year, month, 0).getDate());
     const forecastDate = new Date(year, month - 1, day, 12, 0, 0);
 
-    if (forecastDate < rootDate) continue;
+    // The root's own month is already a real entry.
+    if (year < rootDate.getFullYear() || (year === rootDate.getFullYear() && month <= rootDate.getMonth() + 1)) continue;
 
     events.push({
       id: `rec-${root.id}-${year}-${month}`,
@@ -126,7 +106,7 @@ const buildRecurringForecastEvents = (transactions, userId, month, year) => {
   return events;
 };
 
-const buildCardInvoiceEvents = (creditCards, month, year) =>
+const buildCardInvoiceEvents = (creditCards, transactions, month, year) =>
   creditCards.map((card) => {
     const dueDay = Math.min(Number(card.dueDay) || 10, new Date(year, month, 0).getDate());
     const date = new Date(year, month - 1, dueDay, 12, 0, 0);
@@ -134,7 +114,7 @@ const buildCardInvoiceEvents = (creditCards, month, year) =>
       id: `card-${card.id}-${year}-${month}`,
       type: 'card_invoice',
       title: `Fatura ${card.name}`,
-      amount: 0,
+      amount: getCardInvoiceStats(card, transactions, month, year).invoiceAmount,
       date,
       categoryName: 'Cartão',
       sourceId: card.id,
@@ -215,7 +195,7 @@ export const buildFinancialCalendarEvents = ({
   if (userId) {
     events.push(...buildRecurringForecastEvents(transactions, userId, month, year));
   }
-  events.push(...buildCardInvoiceEvents(creditCards, month, year));
+  events.push(...buildCardInvoiceEvents(creditCards, transactions, month, year));
   events.push(...buildTaskEvents(tasks, month, year));
 
   return events.sort((a, b) => a.date - b.date);

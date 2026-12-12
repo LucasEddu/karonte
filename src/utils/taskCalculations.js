@@ -30,3 +30,27 @@ export const computeInitialPaidAmount = (parcelas, parcelaFromInput, parcelasPag
   parcelas > 0 && parcelaFromInput > 0 && parcelasPagas > 0
     ? Math.min(parcelasPagas, parcelas) * parcelaFromInput
     : null;
+
+/**
+ * Valor pago a gravar ao EDITAR uma tarefa parcelada.
+ * Se o usuario nao mexeu em "parcelas pagas", o valor pago existente e preservado
+ * (retorna null = nao gravar paidAmount). So recalcula quando o campo mudou.
+ */
+export const resolveEditedPaidAmount = ({
+  existingPaid = 0,
+  existingMeta = 0,
+  existingParcelas = 0,
+  newParcelas = 0,
+  newParcelaValue = 0,
+  newParcelasPagas = 0,
+}) => {
+  const originalParcelaValue = computeParcelaValue(Number(existingMeta) || 0, Number(existingParcelas) || 0);
+  const originalPagas = computeParcelasPagas(
+    Number(existingPaid) || 0,
+    originalParcelaValue,
+    Number(existingParcelas) || 0
+  );
+  if (newParcelasPagas === originalPagas) return null;
+  if (newParcelasPagas <= 0) return 0;
+  return computeInitialPaidAmount(newParcelas, newParcelaValue, newParcelasPagas);
+};

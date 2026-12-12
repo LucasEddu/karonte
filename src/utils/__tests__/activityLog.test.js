@@ -40,3 +40,20 @@ describe('activityLog utils', () => {
     expect(grouped['2026-06-11']).toHaveLength(1);
   });
 });
+
+import { canLogActivity } from '../activityLog.js';
+
+describe('canLogActivity', () => {
+  it('escopo pessoal sempre registra', () => {
+    expect(canLogActivity(null, null)).toBe(true);
+  });
+  it('membro com papel view ou nao-membro nao registra em projeto', () => {
+    expect(canLogActivity('p1', 'view')).toBe(false);
+    expect(canLogActivity('p1', null)).toBe(false);
+  });
+  it('owner, manage e add registram', () => {
+    expect(canLogActivity('p1', 'owner')).toBe(true);
+    expect(canLogActivity('p1', 'manage')).toBe(true);
+    expect(canLogActivity('p1', 'add')).toBe(true);
+  });
+});

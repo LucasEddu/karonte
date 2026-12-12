@@ -8,18 +8,19 @@ const ImportHubView = lazy(() => import('./components/ImportHubView'));
 import { auth } from './config/firebase';
 import { onAuthStateChanged } from 'firebase/auth';
 import { login, register, logout, getAllUsers, toggleUserStatus, updateUsername, changeOwnPassword, sendPasswordReset } from './services/authService';
-import { addTransaction, addTransactionsBatch, deleteTransaction, updateTransaction, deleteTransactionsByIds } from './services/transactionService';
+import { addTransaction, addTransactionsBatch, deleteTransaction, updateTransaction, deleteTransactionsByIds, setTransactionsWithIds } from './services/transactionService';
 import { saveImportBatch, markImportBatchUndone } from './services/importBatchService';
 import { savePurchaseInvoice } from './services/purchaseInvoiceService';
 import { getUserBudgets, saveUserBudgets } from './services/budgetService';
 import { getUserCategories, saveUserCategories } from './services/categoriesService';
 import { getCreditCards, addCreditCard, deleteCreditCard } from './services/creditCardService';
 import { getCachedInsight, saveInsightToCache } from './services/insightService';
-import { getUserProjects, createProject, deleteProject, updateProject, removeCollaborator } from './services/projectService';
+import { getUserProjects, createProject, deleteProject, updateProject, removeCollaborator, getProjectRole } from './services/projectService';
 import { getProjectTasks, addTask, updateTask, deleteTask, appendTaskComment } from './services/taskService';
 import { createInvite, getInvitesByEmail, acceptInvite, rejectInvite } from './services/inviteService';
 import { getNotifications, markNotificationRead } from './services/notificationService';
-import { persistMissingRecurrences } from './services/recurrenceService';
+import { syncRecurrences, deleteRecurrenceOccurrence, deleteRecurrenceSeries, endRecurrenceSeries } from './services/recurrenceService';
+import { buildInstallmentGroup, getFollowingInstallments, MAX_INSTALLMENTS } from './utils/installments.js';
 import { DEFAULT_EXPENSE_CATS, DEFAULT_INCOME_CATS } from './constants/categories';
 import { mergeCategoryNames, getClassificationsByName, createCategoryItem, buildTransactionCategoryFields, resolveCategoryForTransaction } from './utils/categoryModel';
 import { EMPTY_BUDGETS, setBudgetLimit, getBudgetLimitByName } from './utils/budgetModel';
@@ -28,7 +29,7 @@ import { buildCsv } from './utils/csvExport';
 import { getAuthErrorMessage } from './utils/authErrors';
 import EmailVerificationNotice from './components/EmailVerificationNotice';
 import { getCategoryBudgetInfo, getCardInvoiceStats, getTransactionCategoryLabel } from './utils/financeCalculations';
-import { computeParcelaValue, computeParcelasPagas } from './utils/taskCalculations';
+import { computeParcelaValue, computeParcelasPagas, resolveEditedPaidAmount } from './utils/taskCalculations';
 import { usePermissions } from './hooks/usePermissions';
 import { useFinanceDerived } from './hooks/useFinanceDerived';
 import LoadingView from './views/LoadingView';
@@ -41,6 +42,9 @@ import ChatAssistant from './components/ChatAssistant';
 import BudgetModal from './components/modals/BudgetModal';
 import ProjectModal from './components/modals/ProjectModal';
 import DeleteProjectModal from './components/modals/DeleteProjectModal';
+import { getYearOptions } from './utils/periodWindows.js';
+import ChoiceModal from './components/modals/ChoiceModal';
+import { buildDeleteChoices, previousMonth } from './utils/deleteChoices.js';
 import TaskModal from './components/modals/TaskModal';
 import PaymentModal from './components/modals/PaymentModal';
 import { useChatAssistant } from './hooks/useChatAssistant';
@@ -57,7 +61,7 @@ import FinancialLeaksView from './views/FinancialLeaksView';
 import { buildCashFlowForecast } from './utils/cashFlowForecast.js';
 import { comparePeriods, getPeriodPreset } from './utils/periodComparison.js';
 import { detectFinancialLeaks, buildLeakReport } from './utils/financialLeakDetector.js';
-import { logActivity, ACTIVITY_TYPES } from './utils/activityLog.js';
+import { logActivity, ACTIVITY_TYPES, canLogActivity } from './utils/activityLog.js';
 import { DEFAULT_FAMILY_CONFIG } from './constants/projectTypes.js';
 import {
   getScopeKey,
@@ -98,6 +102,8 @@ function App() {
   // --------- STATE: TRANSACTIONS & FORM ---------
   const [transactions, setTransactions] = useState([]);
   const [dataLoading, setDataLoading] = useState(false);
+  // Scope (user:project) whose transactions finished loading; recurrences only run after that.
+  const [loadedScopeKey, setLoadedScopeKey] = useState(null);
   
   const [description, setDescription] = useState('');
   const [amount, setAmount] = useState('');
@@ -192,6 +198,18 @@ function App() {
   const [projectToDelete, setProjectToDelete] = useState(null); // { id, name } or null
   const [renameProjectValue, setRenameProjectValue] = useState('');
   const [projectSettingsId, setProjectSettingsId] = useState(null);
+  const [choiceRequest, setChoiceRequest] = useState(null); // { title, message, options } for ChoiceModal
+  const choiceResolverRef = useRef(null);
+  // Opens the app's own modal and resolves with the chosen option id (or null when cancelled).
+  const askChoice = (request) => new Promise((resolve) => {
+    choiceResolverRef.current = resolve;
+    setChoiceRequest(request);
+  });
+  const resolveChoice = (value) => {
+    choiceResolverRef.current?.(value);
+    choiceResolverRef.current = null;
+    setChoiceRequest(null);
+  };
 
   // --------- STATE: TASKS (Tarefas pendentes por projeto) ---------
   const [tasks, setTasks] = useState([]);
@@ -277,7 +295,9 @@ function App() {
                 if (userDoc.exists()) {
                    setCurrentUser({ ...user, ...userDoc.data() });
                 } else {
-                   setCurrentUser(user);
+                   // During sign-up this can run before the profile doc is written:
+                   // keep the profile already set by handleAuth instead of overwriting it.
+                   setCurrentUser((prev) => (prev?.uid === user.uid && prev.username ? prev : user));
                 }
                 setAuthLoading(false);
               }).catch(err => {
@@ -401,6 +421,7 @@ function App() {
            monthsBack: 18,
          });
          setTransactions(txs);
+         setLoadedScopeKey(getScopeKey(currentUser.uid, activeProjectId || null));
 
          const userBudgets = await getUserBudgets(budgetOwnerId, activeProjectId);
          setBudgets(userBudgets);
@@ -424,14 +445,19 @@ function App() {
     fetchData();
   }, [currentUser?.uid, currentUser?.role, activeProjectId, projects]);
 
-  // RECURRING TRANSACTIONS: persiste clones faltantes no Firestore.
+  // RECURRING TRANSACTIONS: grava os clones que faltam (até o mês atual, mesmo em dia futuro).
+  // IDs determinísticos {raizId}_{AAAA-MM}: rodar de novo (recarga, outra aba) não duplica.
+  // Ocorrências excluídas ficam em `skippedMonths` da raiz e não voltam (utils/recurrence.js).
   // Depende apenas de transactions.length, não do array inteiro.
   useEffect(() => {
     if (!currentUser || currentUser.role === 'admin' || dataLoading) return;
+    // Só depois de carregar este escopo (a lista começa vazia e pareceria "todos os meses faltam").
+    if (loadedScopeKey !== getScopeKey(currentUser.uid, activeProjectId || null)) return;
+    let cancelled = false;
 
     const runRecurrences = async () => {
       try {
-        const created = await persistMissingRecurrences({
+        const created = await syncRecurrences({
           userId: currentUser.uid,
           transactions,
           projectId: activeProjectId,
@@ -439,7 +465,8 @@ function App() {
         if (created.length > 0) {
           const scopeKey = getScopeKey(currentUser.uid, activeProjectId);
           const cache = getScopeCache(scopeKey);
-          setTransactions(addTransactionsToCache(cache, created));
+          const merged = addTransactionsToCache(cache, created);
+          if (!cancelled) setTransactions(merged);
         }
       } catch (error) {
         console.error('Erro ao gerar recorrências:', error);
@@ -447,7 +474,8 @@ function App() {
     };
 
     runRecurrences();
-  }, [currentUser?.uid, currentUser?.role, dataLoading, activeProjectId, transactions.length]);
+    return () => { cancelled = true; };
+  }, [currentUser?.uid, currentUser?.role, dataLoading, activeProjectId, loadedScopeKey, transactions.length]);
 
 
   // --------- AUTH LOGIC ---------
@@ -464,7 +492,9 @@ function App() {
       if (authMode === 'login') {
          await login(authEmail, authPassword);
       } else {
-         await register(authEmail, authPassword, authFullName, authUsername);
+         const registered = await register(authEmail, authPassword, authFullName, authUsername);
+         // Show the chosen name right away (the auth observer may have read the profile before it existed).
+         if (registered?.uid) setCurrentUser(registered);
       }
       setAuthUsername(''); setAuthEmail(''); setAuthPassword(''); setAuthFullName(''); setAuthConfirmPassword('');
     } catch (error) {
@@ -587,7 +617,10 @@ function App() {
     if (!description || !amount || !category) return;
     
     const numericAmount = parseFloat(amount.replace(/\./g, '').replace(',', '.'));
-    if(isNaN(numericAmount) || numericAmount <= 0) return;
+    if (isNaN(numericAmount) || numericAmount <= 0) {
+      alert('Informe um valor maior que zero.');
+      return;
+    }
 
     if (type === 'expense' && paymentMethod === 'card') {
       if (!selectedCardId) {
@@ -601,6 +634,10 @@ function App() {
       const current = parseInt(installmentCurrent, 10) || 0;
       if (total < 2) {
         alert('Informe pelo menos 2 parcelas.');
+        return;
+      }
+      if (total > MAX_INSTALLMENTS) {
+        alert(`O máximo é de ${MAX_INSTALLMENTS} parcelas.`);
         return;
       }
       if (current < 1 || current > total) {
@@ -621,7 +658,8 @@ function App() {
       description,
       amount: numericAmount,
       type,
-      isRecurring: isRecurring && type === 'expense',
+      // Receita também pode repetir (salário); parcelado não repete (as parcelas já são gravadas).
+      isRecurring: isRecurring && !(type === 'expense' && isInstallment),
       date: dateObj.toISOString(),
       displayDate: dateObj.toLocaleDateString('pt-BR'),
       ...buildTransactionCategoryFields(category, type, customCategories),
@@ -644,7 +682,6 @@ function App() {
         newTransaction.installmentNumber = null;
       }
     } else {
-      newTransaction.isRecurring = false;
       newTransaction.isInstallment = false;
       newTransaction.paymentMethod = null;
       newTransaction.cardId = null;
@@ -678,6 +715,31 @@ function App() {
       }
 
       const createdByName = currentUser?.username || currentUser?.displayName || currentUser?.email || currentUser?.uid;
+
+      // Compra parcelada: grava TODAS as parcelas restantes (uma por mês, mesmo grupo).
+      if (newTransaction.isInstallment) {
+        const groupId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+        const docs = buildInstallmentGroup(
+          { ...newTransaction, createdByName },
+          {
+            groupId,
+            total: newTransaction.installments,
+            current: newTransaction.installmentNumber,
+            firstDate: dateObj,
+          }
+        );
+        const savedDocs = await setTransactionsWithIds(docs, activeProjectId);
+        const scopeKey = getScopeKey(currentUser.uid, activeProjectId);
+        setTransactions(addTransactionsToCache(getScopeCache(scopeKey), savedDocs));
+        recordActivityRef.current(ACTIVITY_TYPES.TRANSACTION_CREATED, savedDocs[0].id, {
+          amount: numericAmount,
+          categoryName: getTransactionCategoryLabel(savedDocs[0]),
+          type,
+        });
+        closeTransactionDrawer();
+        return;
+      }
+
       const savedDoc = await addTransaction({ ...newTransaction, createdByName }, activeProjectId);
       const scopeKey = getScopeKey(currentUser.uid, activeProjectId);
       setTransactions(addTransactionsToCache(getScopeCache(scopeKey), [savedDoc]));
@@ -881,6 +943,7 @@ function App() {
       await deleteProject(projectToDelete.id);
       setProjects(prev => prev.filter(p => p.id !== projectToDelete.id));
       if (activeProjectId === projectToDelete.id) setActiveProjectId(null);
+      if (projectSettingsId === projectToDelete.id) { setProjectSettingsId(null); setCurrentView('hub'); }
       setProjectToDelete(null);
     } catch (err) { alert('Erro ao excluir projeto.'); }
   };
@@ -992,9 +1055,20 @@ function App() {
       : (parcelas > 0 && parcelaFromInput > 0 ? (parcelas * parcelaFromInput) : 0);
 
     const parcelasPagas = parseInt(taskParcelasPaidInput, 10) || 0;
-    const initialPaidAmount = (parcelas > 0 && parcelaFromInput > 0 && parcelasPagas > 0)
+    const creatingPaidAmount = (parcelas > 0 && parcelaFromInput > 0 && parcelasPagas > 0)
       ? (Math.min(parcelasPagas, parcelas) * parcelaFromInput)
       : null;
+    // Ao editar, so recalcula o valor pago se o usuario mudou "parcelas pagas".
+    const initialPaidAmount = taskEditId
+      ? resolveEditedPaidAmount({
+        existingPaid: editingTask?.paidAmount,
+        existingMeta: editingTask?.metaValue,
+        existingParcelas: editingTask?.parcelas,
+        newParcelas: parcelas,
+        newParcelaValue: parcelaFromInput,
+        newParcelasPagas: parcelasPagas,
+      })
+      : creatingPaidAmount;
 
     setTaskSaving(true);
     try {
@@ -1048,6 +1122,7 @@ function App() {
 
   const handleDeleteTask = async (taskId) => {
     const task = tasks.find((t) => t.id === taskId);
+    if (!window.confirm(`Excluir a tarefa "${task?.title || ''}"? Esta ação não pode ser desfeita.`)) return;
     try {
       await deleteTask(taskId);
       setTasks(prev => prev.filter(t => t.id !== taskId));
@@ -1065,8 +1140,8 @@ function App() {
       setActiveProjectId(invite.projectId);
       recordActivityRef.current(ACTIVITY_TYPES.INVITE_ACCEPTED, invite.projectId, {
         projectName: invite.projectName,
-      }, invite.projectId);
-      recordActivityRef.current(ACTIVITY_TYPES.COLLABORATOR_JOINED, invite.projectId, {}, invite.projectId);
+      }, invite.projectId, invite.role);
+      recordActivityRef.current(ACTIVITY_TYPES.COLLABORATOR_JOINED, invite.projectId, {}, invite.projectId, invite.role);
     } catch (err) {
       alert(err.message || 'Erro ao aceitar convite.');
     }
@@ -1087,10 +1162,62 @@ function App() {
 
   const handleDelete = async (id) => {
      const tx = transactions.find((t) => t.id === id);
+     const choice = await askChoice(buildDeleteChoices(tx, transactions));
+     if (!choice) return;
      try {
-       await deleteTransaction(id);
        const scopeKey = getScopeKey(currentUser.uid, activeProjectId);
-       setTransactions(removeTransactionsFromCache(getScopeCache(scopeKey), [id]));
+       const cache = getScopeCache(scopeKey);
+       let idsToRemove = [id];
+
+       if (tx?.parentId) {
+         // Ocorrência de uma recorrência: a exclusão fica registrada na raiz (skippedMonths)
+         // para a ocorrência não ser recriada na próxima recarga.
+         const { rootId, skippedMonth } = await deleteRecurrenceOccurrence(tx);
+         const root = rootId ? transactions.find((t) => t.id === rootId) : null;
+         if (root && skippedMonth) {
+           updateTransactionInCache(cache, {
+             ...root,
+             skippedMonths: [...new Set([...(root.skippedMonths || []), skippedMonth])],
+           });
+         }
+         if (choice === 'end' && rootId) {
+           // End the series in the month before this occurrence: nothing is generated from here on.
+           const d = new Date(tx.date);
+           const prev = previousMonth(d.getFullYear(), d.getMonth() + 1);
+           const { recurrenceEnd } = await endRecurrenceSeries(rootId, prev.year, prev.month);
+           const rootNow = transactions.find((t) => t.id === rootId);
+           if (rootNow) {
+             updateTransactionInCache(cache, {
+               ...rootNow,
+               skippedMonths: [...new Set([...(rootNow.skippedMonths || []), skippedMonth])],
+               recurrenceEnd,
+             });
+           }
+         }
+       } else if (tx?.isRecurring) {
+         // Raiz da recorrência: excluir já encerra a série. Opcionalmente apaga o histórico gerado.
+         const generated = transactions.filter((t) => t.parentId === id).map((t) => t.id);
+         const wipeHistory = generated.length > 0 && choice === 'series';
+         if (wipeHistory) {
+           await deleteRecurrenceSeries(id, generated);
+           idsToRemove = [id, ...generated];
+         } else {
+           await deleteTransaction(id);
+         }
+       } else if (tx?.installmentGroupId) {
+         const following = getFollowingInstallments(transactions, tx).map((t) => t.id);
+         const alsoFollowing = following.length > 0 && choice === 'following';
+         if (alsoFollowing) {
+           await deleteTransactionsByIds([id, ...following]);
+           idsToRemove = [id, ...following];
+         } else {
+           await deleteTransaction(id);
+         }
+       } else {
+         await deleteTransaction(id);
+       }
+
+       setTransactions(removeTransactionsFromCache(cache, idsToRemove));
        recordActivityRef.current(ACTIVITY_TYPES.TRANSACTION_DELETED, id, {
          description: tx?.description,
        });
@@ -1116,10 +1243,12 @@ function App() {
     [projects, activeProjectId]
   );
 
-  recordActivityRef.current = (type, entityId, metadata = {}, overrideProjectId = undefined) => {
+  recordActivityRef.current = (type, entityId, metadata = {}, overrideProjectId = undefined, roleOverride = undefined) => {
     if (!currentUser) return;
     const projectId = overrideProjectId !== undefined ? overrideProjectId : (activeProjectId || null);
     const project = projectId ? projects.find((p) => p.id === projectId) : activeProject;
+    const role = roleOverride !== undefined ? roleOverride : getProjectRole(project, currentUser.uid);
+    if (!canLogActivity(projectId, role)) return; // "view" members cannot write logs (rules)
     const ownerId = project?.userId ?? currentUser.uid;
     logActivity({
       userId: ownerId,
@@ -1511,6 +1640,7 @@ function App() {
     customCategories,
     activeProjectId,
     calculateForecast,
+    canAddToProject,
   });
 
   const { pushBotMessage } = chatAssistant;
@@ -1647,6 +1777,7 @@ function App() {
         selectedYear={selectedYear}
         onMonthChange={setSelectedMonth}
         onYearChange={setSelectedYear}
+        yearOptions={getYearOptions(transactions, selectedYear)}
         hasExportableTransactions={filteredTransactions.length > 0}
         onExportCSV={exportToCSV}
       >
@@ -1720,6 +1851,7 @@ function App() {
               if (!proj) return;
               const rolesMap = proj.collaboratorRoles || {};
               const namesMap = proj.collaboratorNames || {};
+              if (!window.confirm(`Remover ${namesMap[uid] || 'este participante'} do projeto? Ele perde o acesso aos dados.`)) return;
               const { [uid]: _, ...restRoles } = rolesMap;
               const { [uid]: __, ...restNames } = namesMap;
               const newCollabs = (proj.collaborators || []).filter((id) => id !== uid);
@@ -1882,6 +2014,7 @@ function App() {
             onNewCardDueDayChange={setNewCardDueDay}
             onCreateCreditCard={handleCreateCreditCard}
             onTaskMoneyInput={handleTaskMoneyInput}
+            canEdit={canAddToProject}
           />
         )}
 
@@ -1931,7 +2064,7 @@ function App() {
 
         {currentView === 'calendar' && (
           <FinancialCalendarView
-            transactions={filteredTransactions}
+            transactions={transactions}
             creditCards={creditCards}
             tasks={tasks}
             currentUser={currentUser}
@@ -1948,7 +2081,7 @@ function App() {
 
         {currentView === 'subscriptions' && (
           <SubscriptionsView
-            transactions={filteredTransactions}
+            transactions={transactions}
             currentUser={currentUser}
             activeProjectId={activeProjectId}
             formatMoney={formatMoney}
@@ -2036,6 +2169,12 @@ function App() {
         onProjectTypeChange={setNewProjectType}
         onClose={() => setShowProjectModal(false)}
         onConfirm={handleCreateProject}
+      />
+
+      <ChoiceModal
+        request={choiceRequest}
+        onChoose={resolveChoice}
+        onCancel={() => resolveChoice(null)}
       />
 
       <DeleteProjectModal

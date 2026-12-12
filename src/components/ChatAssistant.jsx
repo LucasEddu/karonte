@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { formatMoney } from '../utils/money';
 
 export default function ChatAssistant({
@@ -22,7 +23,14 @@ export default function ChatAssistant({
   handleFabMouseDown,
   chatSuggestionClick,
 }) {
+  const messagesRef = useRef(null);
   const lastMsg = chatMessages[chatMessages.length - 1];
+
+  // Keep the newest message (and its Confirm/Cancel buttons) visible above the input.
+  useEffect(() => {
+    const el = messagesRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [chatMessages, pendingActions, chatOpen]);
   const showActionCard = (msg) =>
     msg.sender === 'bot'
     && pendingActions.length > 0
@@ -65,7 +73,7 @@ export default function ChatAssistant({
           <button type="button" className="chat-close-btn" onClick={() => setChatOpen(false)}>×</button>
         </div>
 
-        <div className="chat-messages">
+        <div className="chat-messages" ref={messagesRef}>
           {chatMessages.map((msg) => (
             <div key={msg.id} style={{ display: 'flex', flexDirection: 'column' }}>
               <div className={`chat-bubble ${msg.sender}`}>

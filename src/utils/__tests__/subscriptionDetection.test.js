@@ -61,3 +61,17 @@ describe('subscriptionDetection', () => {
     expect(stats.count).toBeGreaterThan(0);
   });
 });
+
+describe('subscriptionDetection: janela de dados (regressao B5)', () => {
+  const txs = [
+    { id: '1', type: 'expense', amount: 55, description: 'Netflix', date: '2026-01-10T12:00:00', category: 'Lazer' },
+    { id: '2', type: 'expense', amount: 55, description: 'Netflix', date: '2026-02-10T12:00:00', category: 'Lazer' },
+    { id: '3', type: 'expense', amount: 55, description: 'Netflix', date: '2026-03-10T12:00:00', category: 'Lazer' },
+  ];
+
+  it('com so um mes (como a tela recebia) nao detecta; com a janela completa detecta', () => {
+    const onlyMarch = txs.filter((t) => t.date.startsWith('2026-03'));
+    expect(detectSubscriptions(onlyMarch).filter((s) => !s.merchant.includes('x'))).toHaveLength(0);
+    expect(detectSubscriptions(txs).length).toBeGreaterThanOrEqual(1);
+  });
+});

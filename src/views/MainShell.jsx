@@ -50,6 +50,7 @@ export default function MainShell({
   selectedYear,
   onMonthChange,
   onYearChange,
+  yearOptions,
   hasExportableTransactions,
   onExportCSV,
 }) {
@@ -268,8 +269,9 @@ export default function MainShell({
                 ))}
               </select>
               <select className="year-select" value={selectedYear} onChange={(e) => onYearChange(Number(e.target.value))}>
-                <option value={new Date().getFullYear()}>{new Date().getFullYear()}</option>
-                <option value={new Date().getFullYear() - 1}>{new Date().getFullYear() - 1}</option>
+                {(yearOptions && yearOptions.length ? yearOptions : [selectedYear]).map((y) => (
+                  <option key={y} value={y}>{y}</option>
+                ))}
               </select>
             </div>
             {hasExportableTransactions ? (

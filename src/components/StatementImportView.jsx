@@ -76,6 +76,7 @@ export default function StatementImportView({
   incomeCategories = [],
   customCategories = { expense: [], income: [] },
   canAddToProject = true,
+  canDeleteInProject = true,
   onImportTransactionsBatch,
   fetchTransactionsForImportWindow,
   onImportBatchComplete,
@@ -534,7 +535,7 @@ export default function StatementImportView({
               <ul>{summary.errors.map((e, i) => <li key={i}>{e}</li>)}</ul>
             </details>
           ) : null}
-          {summary.imported > 0 && summary.importedIds?.length > 0 && onUndoImport ? (
+          {summary.imported > 0 && summary.importedIds?.length > 0 && onUndoImport && canDeleteInProject ? (
             <div className="import-undo-row">
               <button
                 type="button"

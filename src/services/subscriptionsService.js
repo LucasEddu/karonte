@@ -12,6 +12,7 @@ import {
   updateDoc,
   deleteDoc,
 } from 'firebase/firestore';
+import { stripUndefined } from '../utils/firestorePayload.js';
 
 const COLLECTION = 'userSubscriptions';
 
@@ -30,12 +31,12 @@ export const getUserSubscriptions = async (uid, projectId = null) => {
 };
 
 export const saveSubscription = async (uid, data, itemId = null) => {
-  const payload = {
+  const payload = stripUndefined({
     ...data,
     userId: uid,
     updatedAt: new Date().toISOString(),
     createdAt: data.createdAt || new Date().toISOString(),
-  };
+  });
   if (itemId) {
     await updateDoc(doc(db, COLLECTION, uid, 'items', itemId), payload);
     return { id: itemId, ...payload };

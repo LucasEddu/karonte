@@ -219,6 +219,19 @@ export default function TransactionDrawer({
               </>
             )}
 
+            {type === 'income' && (
+              <div className="recurring-row">
+                <label className="checkbox-label">
+                  <input
+                    type="checkbox"
+                    checked={isRecurring}
+                    onChange={e => setIsRecurring(e.target.checked)}
+                  />
+                  <span>Repetir mensalmente</span>
+                </label>
+              </div>
+            )}
+
             <button type="submit" className="submit-btn transaction-drawer-submit">
               {isEdit ? 'Salvar alterações' : 'Registrar lançamento'}
             </button>

@@ -21,13 +21,12 @@ export const processChatMessage = (text, ctx) => {
   const normalized = text.toLowerCase().trim()
     .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
-  if (/(saldo|dinheiro|quanto tenho)/.test(normalized)) {
+  const hasDigit = /\d/.test(normalized);
+
+  if (!hasDigit && /(saldo|dinheiro|quanto tenho)/.test(normalized)) {
     return { type: 'answer', text: `Seu saldo atual neste período é de R$ ${formatMoney(balance)}.` };
   }
-  if (/(gasto|despesa|saida|quanto gastei)/.test(normalized)) {
-    return { type: 'answer', text: `Você gastou R$ ${formatMoney(totalExpense)} em despesas este mês.` };
-  }
-  if (/(receita|entrada|ganhei|recebi)/.test(normalized) && !/\d/.test(normalized)) {
+  if (!hasDigit && /(receita|entrada|ganhei|recebi)/.test(normalized)) {
     return { type: 'answer', text: `Você recebeu R$ ${formatMoney(totalIncome)} em receitas este mês.` };
   }
   if (/(maior gasto|mais caro|gastei mais)/.test(normalized)) {
@@ -36,6 +35,10 @@ export const processChatMessage = (text, ctx) => {
     }
     const top = categoryStats[0];
     return { type: 'answer', text: `Seu maior gasto este mês é com ${top.name}, totalizando R$ ${formatMoney(top.total)}.` };
+  }
+  // Consulta de total so quando nao ha valor na frase ("gasto de 50 com uber" e um registro).
+  if (!hasDigit && /(gasto|despesa|saida|quanto gastei)/.test(normalized)) {
+    return { type: 'answer', text: `Você gastou R$ ${formatMoney(totalExpense)} em despesas este mês.` };
   }
   if (/(quanto vou gastar|previsao|projeção|predição)/.test(normalized)) {
     const forecast = calculateForecast();
@@ -67,10 +70,15 @@ export const processChatMessage = (text, ctx) => {
   }
 
   let numericValue = null;
-  const moneyMatch = normalized.match(/(?:r\$)?\s?(\d+(?:[.,]\d{1,3})?)\s?(k|mil)?/);
+  // Formato brasileiro: "1.500" = 1500, "1.500,50" = 1500,5, "50,5" = 50,5, "1.5k" = 1500.
+  const moneyMatch = normalized.match(
+    /(?:r\$)?\s?(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)\s?(k|mil)?(?![\d])/
+  );
 
   if (moneyMatch) {
-    const valStr = moneyMatch[1].replace(',', '.');
+    const raw = moneyMatch[1];
+    const hasThousands = /^\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?$/.test(raw);
+    const valStr = (hasThousands ? raw.replace(/\./g, '') : raw).replace(',', '.');
     numericValue = parseFloat(valStr);
     if (moneyMatch[2] === 'k' || moneyMatch[2] === 'mil') numericValue *= 1000;
   }
@@ -80,10 +88,10 @@ export const processChatMessage = (text, ctx) => {
   }
 
   let finalDate = new Date();
-  if (normalized.includes('ontem')) {
-    finalDate.setDate(finalDate.getDate() - 1);
-  } else if (normalized.includes('anteontem')) {
+  if (normalized.includes('anteontem')) {
     finalDate.setDate(finalDate.getDate() - 2);
+  } else if (normalized.includes('ontem')) {
+    finalDate.setDate(finalDate.getDate() - 1);
   } else {
     const days = {
       segunda: 1, terca: 2, quarta: 3, quinta: 4, sexta: 5, sabado: 6, domingo: 0,
@@ -98,15 +106,17 @@ export const processChatMessage = (text, ctx) => {
     }
   }
 
-  let rawDesc = normalized.replace(moneyMatch[0], '')
-    .replace(/(ontem|anteontem|segunda|terca|quarta|quinta|sexta|sabado|domingo)/, '')
+  let rawDesc = normalized.replace(moneyMatch[0], ' ')
+    .replace(/(anteontem|ontem|segunda|terca|quarta|quinta|sexta|sabado|domingo)/, '')
     .trim();
-  const stopwords = /^(com|no|na|de|do|da|pelo|por|o|a|um|uma|em|pro|pra|para|no|nos|nas)\s+/;
-  let cleanedDesc = rawDesc.replace(stopwords, '').trim();
+  // Drop leading verbs/prepositions repeatedly ("gasto de com uber" -> "uber").
+  const stopwords = /^(gasto|gastei|gastar|paguei|comprei|despesa|receita|recebi|ganhei|com|no|na|nos|nas|de|do|da|pelo|pela|por|o|a|um|uma|em|pro|pra|para)(\s+|$)/;
+  let cleanedDesc = rawDesc.replace(/\s+/g, ' ').trim();
+  while (stopwords.test(cleanedDesc)) cleanedDesc = cleanedDesc.replace(stopwords, '').trim();
 
   if (!cleanedDesc || cleanedDesc.length < 2) cleanedDesc = 'Registro via Assistente';
 
-  const incomeKeywords = ['salario', 'freelance', 'receita', 'renda', 'bonus', 'pagamento', 'ganhei', 'venda', 'pix recebido', 'reembolso'];
+  const incomeKeywords = ['salario', 'freelance', 'receita', 'renda', 'bonus', 'pagamento', 'ganhei', 'recebi', 'recebido', 'venda', 'pix recebido', 'reembolso'];
   let inferType = incomeKeywords.some((kw) => normalized.includes(kw)) ? 'income' : 'expense';
 
   if (inferType === 'expense' && findCustomCategoryInText(normalized, customCategories.income)) {

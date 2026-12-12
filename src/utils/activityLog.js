@@ -133,3 +133,13 @@ export const logActivity = async ({
     metadata,
   });
 };
+
+/**
+ * Firestore rules only accept project activity logs from members who can add
+ * (owner, manage, add). Read-only members ("view") and non-members would get
+ * PERMISSION_DENIED, so skip writing for them. Personal scope (no project) is always allowed.
+ */
+export const canLogActivity = (projectId, role) => {
+  if (!projectId) return true;
+  return role === 'owner' || role === 'manage' || role === 'add';
+};

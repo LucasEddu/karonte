@@ -20,11 +20,15 @@ const COLLECTION = 'creditCards';
 export const getCreditCards = async (userId, projectId = null) => {
   try {
     logFirestoreQuery('getCreditCards', { userId, projectId });
-    const q = query(
-      collection(db, COLLECTION),
-      where("userId", "==", userId),
-      where("projectId", "==", projectId || 'geral')
-    );
+    // Project cards belong to the project: every member reads them (the rules allow it),
+    // not only the member who registered the card. Personal cards stay filtered by owner.
+    const q = projectId
+      ? query(collection(db, COLLECTION), where("projectId", "==", projectId))
+      : query(
+          collection(db, COLLECTION),
+          where("userId", "==", userId),
+          where("projectId", "==", 'geral')
+        );
     const snap = await getDocs(q);
     const cards = snap.docs.map(item => ({ id: item.id, ...item.data() }));
     logFirestoreRead('getCreditCards', cards.length);

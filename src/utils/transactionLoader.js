@@ -1,27 +1,29 @@
 import { getScopeKey, getScopeCache, setWindowTransactions, getAllCachedTransactions, hasWindowTransactions } from './dataCache.js';
 import { getTransactionsForDateWindow, getTransactionsForMonths } from '../services/transactionService.js';
+import { getLoadWindow, startOfLocalDay, endOfLocalDay } from './dateUtils.js';
 
 export const getDefaultMonthsBack = () => 18;
 
-export const getWindowForMonthsBack = (monthsBack = getDefaultMonthsBack(), referenceDate = new Date()) => {
-  const end = new Date(referenceDate);
-  const start = new Date(referenceDate);
-  start.setMonth(start.getMonth() - monthsBack);
-  start.setDate(1);
-  start.setHours(0, 0, 0, 0);
-  return { startDate: start, endDate: end };
-};
+/** How far ahead the app reads. Future-dated entries (parcelas, agendados) live inside it. */
+export const getDefaultMonthsAhead = () => 60;
+
+export const getWindowForMonthsBack = (
+  monthsBack = getDefaultMonthsBack(),
+  referenceDate = new Date(),
+  monthsAhead = getDefaultMonthsAhead()
+) => getLoadWindow(referenceDate, monthsBack, monthsAhead);
 
 export async function loadTransactionsForScope({
   userId,
   projectId = null,
   monthsBack = getDefaultMonthsBack(),
+  monthsAhead = getDefaultMonthsAhead(),
   referenceDate = new Date(),
   force = false,
 }) {
   const scopeKey = getScopeKey(userId, projectId);
   const cache = getScopeCache(scopeKey);
-  const { startDate, endDate } = getWindowForMonthsBack(monthsBack, referenceDate);
+  const { startDate, endDate } = getWindowForMonthsBack(monthsBack, referenceDate, monthsAhead);
 
   if (!force && hasWindowTransactions(cache, startDate, endDate)) {
     return getAllCachedTransactions(cache);
@@ -31,6 +33,7 @@ export async function loadTransactionsForScope({
     userId,
     projectId,
     monthsBack,
+    monthsAhead,
     referenceDate,
   });
 
@@ -53,14 +56,16 @@ export async function loadTransactionsForImportWindow({
   }
 
   const cached = getAllCachedTransactions(cache);
-  const hasCoverage = inMemoryTransactions.length > 0 || cached.length > 0;
   const source = inMemoryTransactions.length ? inMemoryTransactions : cached;
+  const minDate = startOfLocalDay(startDate);
+  const maxDate = endOfLocalDay(endDate);
+
+  // Memory only stands in for the database when the import window lies inside what the app loaded.
+  const loaded = getWindowForMonthsBack();
+  const insideLoadedWindow = minDate >= loaded.startDate && maxDate <= loaded.endDate;
+  const hasCoverage = insideLoadedWindow && source.length > 0;
 
   if (hasCoverage) {
-    const minDate = new Date(startDate);
-    const maxDate = new Date(endDate);
-    maxDate.setHours(23, 59, 59, 999);
-
     const filtered = source.filter((tx) => {
       const d = new Date(tx.date);
       return d >= minDate && d <= maxDate;

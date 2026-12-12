@@ -58,6 +58,9 @@ batch e deduplicação por fingerprint nas importações. Arquivos importados s�
 - `capacitor.config.json` não tem bloco `server` (o app Android usa o build de `dist/`). Para live reload, adicione `server.url` só localmente e não versione.
 - Convites ficam em `projectInvites/{projectId}_{email}` e exigem e-mail verificado; a coleção antiga `invites` é bloqueada pelas regras.
 - Excluir projeto grava `deletedProjects/{id}` no mesmo batch (o ID não pode ser recriado). Remover colaborador grava `removedMembers.{uid}`, que invalida convites anteriores.
+- Excluir projeto apaga antes os dados do projeto pelo cliente (`src/services/projectCascade.js`: transações, tarefas, cartões, lotes, notas, atividades, cenários, convites, assinaturas e orçamento); não é atômico (se falhar, o projeto continua e dá para repetir). As regras liberam essas exclusões só ao dono do projeto.
+- Recorrência: clones com id `{raizId}_{AAAA-MM}`; exceções na raiz (`skippedMonths`, `recurrenceEnd`). Parcelas: todas gravadas, id `{installmentGroupId}_{n}`. A carga lê 18 meses para trás e 60 à frente (datas futuras voltam após recarregar). Modelo em `src/utils/recurrence.js` e `installments.js`; previsão de gasto em `src/utils/spendForecast.js`.
+- `firebase.json` publica regras e `firestore.indexes.json` (`firebase deploy --only firestore`).
 - Pendências funcionais listadas na seção 19 do `DOCUMENTACAO.md` (ex.: iOS não criado).
 - `App.jsx` ainda concentra muita lógica (refatoração em andamento).
 - Arquivos `tmp*.txt` na raiz são resíduos de logs de git: não fazem parte do app.

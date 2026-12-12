@@ -7,6 +7,7 @@ import {
   query, 
   where, 
   getDocs,
+  getDoc,
   arrayUnion,
   arrayRemove,
   deleteField,
@@ -14,6 +15,8 @@ import {
   writeBatch
 } from 'firebase/firestore';
 import { DEFAULT_FAMILY_CONFIG } from '../constants/projectTypes.js';
+import { stripUndefined } from '../utils/firestorePayload.js';
+import { deleteProjectData } from './projectCascade.js';
 
 const COLLECTION_NAME = 'projects';
 
@@ -66,18 +69,26 @@ export const getUserProjects = async (userId) => {
 export const updateProject = async (id, data) => {
   try {
     const ref = doc(db, COLLECTION_NAME, id);
-    await updateDoc(ref, { ...data, updatedAt: new Date().toISOString() });
+    await updateDoc(ref, stripUndefined({ ...data, updatedAt: new Date().toISOString() }));
   } catch (error) {
     console.error("Error updating project:", error);
     throw error;
   }
 };
 
-/** Deletes the project and, in the same batch, reserves its ID so it can never be recreated. */
+/**
+ * Deletes the project's data (transactions, tasks, budget, cards, batches, invoices, activity,
+ * scenarios, invites, subscriptions: see projectCascade.js) and then the project itself and, in
+ * the same batch, reserves its ID so it can never be recreated. The project document is read
+ * first: its member list tells which users' data must go too.
+ */
 export const deleteProject = async (id) => {
   try {
     const user = auth.currentUser;
     if (!user) throw new Error("No authenticated user");
+
+    const snap = await getDoc(doc(db, COLLECTION_NAME, id));
+    if (snap.exists()) await deleteProjectData(db, { ...snap.data(), id }, user.uid);
 
     const batch = writeBatch(db);
     batch.set(doc(db, 'deletedProjects', id), { deletedBy: user.uid, deletedAt: serverTimestamp() });

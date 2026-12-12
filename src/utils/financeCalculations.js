@@ -1,6 +1,8 @@
 import { DEFAULT_CLASSIFICATIONS } from '../constants/categories.js';
 import { resolveCategoryForTransaction } from './categoryModel.js';
 import { getBudgetLimitByCategory, normalizeBudgets } from './budgetModel.js';
+import { addMonthsToYearMonth, clampDayToMonth } from './dateUtils.js';
+import { computeMonthSpendForecast } from './spendForecast.js';
 
 export const getTransactionCategoryLabel = (transaction) =>
   transaction.categoryName || transaction.category || 'Outros';
@@ -122,53 +124,39 @@ export const computeRuleStats = (filteredTransactions, balance, classifications 
   };
 };
 
-export const computeForecast = (transactions, referenceDate = new Date()) => {
-  const currentMonth = referenceDate.getMonth() + 1;
-  const currentYear = referenceDate.getFullYear();
+// Month-end spend forecast. The model lives in spendForecast.js (single engine shared with the
+// cash-flow forecast); kept here under the historical name used by the Hub and the chat.
+export const computeForecast = (transactions, referenceDate = new Date(), options = {}) =>
+  computeMonthSpendForecast(transactions, referenceDate, options);
 
-  const currentMonthSpent = transactions
-    .filter((t) => {
-      const d = new Date(t.date);
-      return t.type === 'expense' && d.getMonth() + 1 === currentMonth && d.getFullYear() === currentYear;
-    })
-    .reduce((acc, curr) => acc + curr.amount, 0);
-
-  const threeMonthsAgo = new Date(referenceDate);
-  threeMonthsAgo.setMonth(referenceDate.getMonth() - 3);
-
-  const pastTransactions = transactions.filter((t) => {
-    const d = new Date(t.date);
-    return (
-      t.type === 'expense' &&
-      d < new Date(currentYear, currentMonth - 1, 1) &&
-      d >= threeMonthsAgo
-    );
-  });
-
-  const totalPastDays = 90;
-  const totalPastSpent = pastTransactions.reduce((acc, curr) => acc + curr.amount, 0);
-  const dailyAverage = totalPastSpent / totalPastDays;
-  const monthlyAverage = dailyAverage * 30;
-
-  const lastDayOfMonth = new Date(currentYear, currentMonth, 0).getDate();
-  const daysRemaining = lastDayOfMonth - referenceDate.getDate();
-  const forecastAmount = currentMonthSpent + dailyAverage * daysRemaining;
-  const variationPct = monthlyAverage > 0 ? ((forecastAmount - monthlyAverage) / monthlyAverage) * 100 : 0;
-
-  return {
-    currentMonthSpent,
-    monthlyAverage,
-    forecastAmount,
-    variationPct,
-    isHigh: variationPct > 15,
-  };
+/**
+ * Closing instant (last ms of the closing day) of the invoice that closes in `month`/`year`.
+ * A closing day that the month does not have (29-31 in February, 31 in April...) closes on the
+ * month's last day; `new Date(y, m, 31)` would roll over into the next month and shift purchases
+ * into the wrong invoice.
+ */
+export const getCardClosingDate = (closingDay, month, year) => {
+  const { year: y, month: m } = addMonthsToYearMonth(year, month, 0);
+  const day = clampDayToMonth(y, m, Number(closingDay) || 5);
+  return new Date(y, m - 1, day, 23, 59, 59, 999);
 };
 
+/**
+ * Invoice of the card that closes in `selectedMonth`/`selectedYear`:
+ * purchases after the previous closing, up to and including this closing.
+ *
+ * - invoiceAmount: that invoice only.
+ * - committedAmount: that invoice plus everything after it (later invoices and future
+ *   installments already saved), i.e. what still weighs on the limit. There is no invoice
+ *   payment in the app yet, so invoices before the selected one are assumed paid.
+ * - availableLimit: limit - committedAmount.
+ * - percentUsed: invoice / limit (alerts and the "fatura" bar); percentCommitted: committed / limit.
+ */
 export const getCardInvoiceStats = (card, transactionsList, selectedMonth, selectedYear) => {
   const limit = Number(card.limit) || 0;
   const closingDay = Number(card.closingDay) || 5;
-  const closingDate = new Date(selectedYear, selectedMonth - 1, closingDay, 23, 59, 59);
-  const prevClosingDate = new Date(selectedYear, selectedMonth - 2, closingDay, 23, 59, 59);
+  const closingDate = getCardClosingDate(closingDay, selectedMonth, selectedYear);
+  const prevClosingDate = getCardClosingDate(closingDay, selectedMonth - 1, selectedYear);
 
   const cardExpenses = transactionsList.filter(
     (t) => t.type === 'expense' && t.paymentMethod === 'card' && t.cardId === card.id
@@ -181,9 +169,15 @@ export const getCardInvoiceStats = (card, transactionsList, selectedMonth, selec
     })
     .reduce((sum, t) => sum + t.amount, 0);
 
+  const committedAmount = cardExpenses
+    .filter((t) => new Date(t.date) > prevClosingDate)
+    .reduce((sum, t) => sum + t.amount, 0);
+
   return {
     invoiceAmount,
-    availableLimit: limit - invoiceAmount,
+    committedAmount,
+    availableLimit: limit - committedAmount,
     percentUsed: limit > 0 ? (invoiceAmount / limit) * 100 : 0,
+    percentCommitted: limit > 0 ? (committedAmount / limit) * 100 : 0,
   };
 };

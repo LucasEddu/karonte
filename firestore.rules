@@ -71,6 +71,11 @@ service cloud.firestore {
       return data.get('projectId', null) == null || data.projectId == 'geral';
     }
 
+    // The project owner can erase everything that belongs to the project (deleting the project).
+    function ownsProjectOf(data) {
+      return data.get('projectId', null) != null && canManageProject(data.projectId);
+    }
+
     function unchanged(field) {
       return request.resource.data.get(field, null) == resource.data.get(field, null);
     }
@@ -411,7 +416,8 @@ service cloud.firestore {
           )
         );
       allow update: if false;
-      allow delete: if false;
+      // Only the project owner, when deleting the project.
+      allow delete: if isAuthenticated() && isActiveUser() && ownsProjectOf(resource.data);
     }
 
     match /userSubscriptions/{uid} {
@@ -441,8 +447,13 @@ service cloud.firestore {
           && keepsScope()
           && (isPersonal(resource.data) || canAddInProject(resource.data.projectId));
         allow delete: if isAuthenticated() && isActiveUser()
-          && request.auth.uid == uid
-          && (isPersonal(resource.data) || canAddInProject(resource.data.projectId));
+          && (
+            (
+              request.auth.uid == uid
+              && (isPersonal(resource.data) || canAddInProject(resource.data.projectId))
+            )
+            || ownsProjectOf(resource.data)
+          );
       }
     }
 
@@ -467,8 +478,13 @@ service cloud.firestore {
         && keepsScope()
         && (isPersonal(resource.data) || isProjectMember(resource.data.projectId));
       allow delete: if isAuthenticated() && isActiveUser()
-        && resource.data.userId == request.auth.uid
-        && (isPersonal(resource.data) || isProjectMember(resource.data.projectId));
+        && (
+          (
+            resource.data.userId == request.auth.uid
+            && (isPersonal(resource.data) || isProjectMember(resource.data.projectId))
+          )
+          || ownsProjectOf(resource.data)
+        );
     }
 
     match /importBatches/{batchId} {
@@ -495,7 +511,8 @@ service cloud.firestore {
         && unchanged('createdByUid')
         && (isPersonal(resource.data) || canDeleteInProject(resource.data.projectId));
 
-      allow delete: if false;
+      // Only the project owner, when deleting the project (personal batches are not deletable).
+      allow delete: if isAuthenticated() && isActiveUser() && ownsProjectOf(resource.data);
     }
 
     match /purchaseInvoices/{invoiceId} {
@@ -523,8 +540,13 @@ service cloud.firestore {
         && (isPersonal(resource.data) || canDeleteInProject(resource.data.projectId));
 
       allow delete: if isAuthenticated() && isActiveUser()
-        && resource.data.userId == request.auth.uid
-        && (isPersonal(resource.data) || canDeleteInProject(resource.data.projectId));
+        && (
+          (
+            resource.data.userId == request.auth.uid
+            && (isPersonal(resource.data) || canDeleteInProject(resource.data.projectId))
+          )
+          || ownsProjectOf(resource.data)
+        );
     }
 
     // Atrio modules: private to the owner, not even the admin reads them (health data).

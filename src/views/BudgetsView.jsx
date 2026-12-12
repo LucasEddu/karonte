@@ -25,6 +25,7 @@ export default function BudgetsView({
   onNewCardDueDayChange,
   onCreateCreditCard,
   onTaskMoneyInput,
+  canEdit = true,
 }) {
   return (
     <main className="main-content">
@@ -73,7 +74,7 @@ export default function BudgetsView({
             <h2>Gestão de Limite Mensal (Orçamento)</h2>
           </div>
           <div style={{ fontSize: 11, color: 'var(--text-tertiary)', marginBottom: '1rem' }}>
-            Defina um teto de gastos para alertar quando estiver próximo ao limite. Clique sobre a categoria para editar.
+            Defina um teto de gastos para alertar quando estiver próximo ao limite. {canEdit ? 'Clique sobre a categoria para editar.' : 'Você tem acesso somente leitura neste projeto.'}
           </div>
           <div className="history-list">
             {expenseCategories.map((cat) => {
@@ -85,11 +86,11 @@ export default function BudgetsView({
               const fillCol = info.isOver100 ? 'var(--danger-color)' : getCatFill(0, cat);
               const trackCol = getCatTrack(cat);
               return (
-                <div key={cat} className="history-item" onClick={() => onBudgetChange(cat)} style={{ cursor: 'pointer' }}>
+                <div key={cat} className="history-item" onClick={canEdit ? () => onBudgetChange(cat) : undefined} style={{ cursor: canEdit ? 'pointer' : 'default' }}>
                   <div className="t-details">
                     <span className="t-name">{cat}</span>
                     <span className="t-meta">
-                      {hasBudget ? `Gasto: R$ ${formatMoney(catSpent)} de R$ ${formatMoney(info.limit)}` : 'Sem Limite (Clique para definir)'}
+                      {hasBudget ? `Gasto: R$ ${formatMoney(catSpent)} de R$ ${formatMoney(info.limit)}` : (canEdit ? 'Sem Limite (Clique para definir)' : 'Sem limite definido')}
                     </span>
                   </div>
                   {hasBudget ? (
@@ -119,7 +120,7 @@ export default function BudgetsView({
             <div className="history-list" style={{ marginTop: 15 }}>
               {creditCards.length === 0 ? (
                 <div style={{ fontSize: 11, padding: '2rem', textAlign: 'center', color: 'var(--text-tertiary)' }}>
-                  Nenhum cartão cadastrado. Use o formulário ao lado para cadastrar.
+                  {canEdit ? 'Nenhum cartão cadastrado. Use o formulário ao lado para cadastrar.' : 'Nenhum cartão cadastrado.'}
                 </div>
               ) : (
                 creditCards.map((card) => {
@@ -147,6 +148,7 @@ export default function BudgetsView({
                           <div className={`budget-progress-fill ${colorClass}`} style={{ width: `${progressPct}%` }} />
                         </div>
                       </div>
+                      {canEdit ? (
                       <button
                         type="button"
                         className="delete-btn-subtle"
@@ -156,6 +158,7 @@ export default function BudgetsView({
                       >
                         ×
                       </button>
+                      ) : null}
                     </div>
                   );
                 })
@@ -163,6 +166,7 @@ export default function BudgetsView({
             </div>
           </div>
 
+          {canEdit ? (
           <div className="card form-section" style={{ margin: 0 }}>
             <div className="card-title" style={{ fontSize: 14, fontWeight: 700, marginBottom: 15 }}>Cadastrar Novo Cartão</div>
             <form onSubmit={onCreateCreditCard} style={{ display: 'flex', flexDirection: 'column', gap: 15 }}>
@@ -217,6 +221,7 @@ export default function BudgetsView({
               </button>
             </form>
           </div>
+          ) : null}
         </div>
       )}
     </main>

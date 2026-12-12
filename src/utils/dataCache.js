@@ -1,4 +1,6 @@
-export const getScopeKey = (userId, projectId = null) =>
+import { startOfLocalDay, endOfLocalDay } from './dateUtils.js';
+
+export const getScopeKey =(userId, projectId = null) =>
   `${userId || 'anon'}:${projectId || 'geral'}`;
 
 export const windowCacheKey = (startDate, endDate) => {
@@ -141,9 +143,8 @@ export const setTasksCache = (cache, tasks) => {
 export const getTasksCache = (cache) => cache.tasks;
 
 export const filterTransactionsInMemory = (transactions, { startDate, endDate, projectId, userId } = {}) => {
-  const start = startDate ? new Date(startDate) : null;
-  const end = endDate ? new Date(endDate) : null;
-  if (end) end.setHours(23, 59, 59, 999);
+  const start = startDate ? startOfLocalDay(startDate) : null;
+  const end = endDate ? endOfLocalDay(endDate) : null;
 
   return transactions.filter((tx) => {
     const d = new Date(tx.date);

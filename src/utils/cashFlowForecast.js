@@ -1,45 +1,56 @@
-import { getTransactionCategoryLabel, computePeriodTotals, getCardInvoiceStats } from './financeCalculations.js';
-import { hasRecurrenceForMonth } from '../services/recurrenceService.js';
+/**
+ * Cash-flow forecast: month by month balance for the coming months.
+ *
+ * What goes into each future month (nothing is counted twice):
+ *  1. Scheduled entries already saved with a date in that month (installments saved by the
+ *     new model, future-dated entries). Income and expense.
+ *  2. Recurring roots (income AND expense) that have no clone/real entry in that month yet,
+ *     unless the month was skipped or the series ended (utils/recurrence.js).
+ *  3. Remaining installments of LEGACY purchases (no installmentGroupId), one series counted once.
+ *  4. Detected subscriptions, except those already covered by a recurring root or a real entry
+ *     of that month (a subscription is never counted together with its own recurrence).
+ *  5. Variable spending baseline (utils/spendForecast.js): mean of the last 3 full months,
+ *     WITHOUT fixed commitments (recurring, installments) and WITHOUT the subscriptions above.
+ */
 
-const addMonths = (year, month, count) => {
-  let y = year;
-  let m = month + count;
-  while (m > 12) {
-    m -= 12;
-    y += 1;
-  }
-  while (m < 1) {
-    m += 12;
-    y -= 1;
-  }
-  return { year: y, month: m };
-};
+import { getTransactionCategoryLabel, getCardInvoiceStats } from './financeCalculations.js';
+import {
+  getRecurringRoots,
+  hasRecurrenceForMonth,
+  isMonthSkipped,
+  isSeriesEnded,
+} from './recurrence.js';
+import { projectLegacyInstallmentsForMonth } from './installments.js';
+import { computeSpendBaseline } from './spendForecast.js';
+import { descriptionsAreSimilar } from './subscriptionDetection.js';
+import { addMonthsToYearMonth, parseLocalDate } from './dateUtils.js';
+
+const addMonths = addMonthsToYearMonth;
 
 const monthLabel = (month, year) => {
   const d = new Date(year, month - 1, 1);
   return d.toLocaleString('pt-BR', { month: 'short' }).toUpperCase();
 };
 
-const getRecurringRoots = (transactions) =>
-  transactions.filter((t) => t.isRecurring && !t.parentId);
+const inMonth = (tx, year, month) => {
+  const d = parseLocalDate(tx.date);
+  return d.getFullYear() === year && d.getMonth() + 1 === month;
+};
 
-const getInstallmentRoots = (transactions) =>
-  transactions.filter((t) => t.isInstallment && Number(t.installments) > 1 && t.installmentNumber);
+const isActiveSubscription = (sub) =>
+  sub.status !== 'ignored' && (Number(sub.averageAmount ?? sub.amount) || 0) > 0;
 
-const hasInstallmentInMonth = (transactions, root, year, month) =>
-  transactions.some((t) => {
-    if (t.parentId !== root.id && t.id !== root.id) return false;
-    const d = new Date(t.date);
-    return d.getFullYear() === year && d.getMonth() + 1 === month;
-  });
+const subscriptionName = (sub) => sub.merchant || sub.name || '';
 
 export const projectRecurringTransactions = (transactions, year, month) => {
   const projected = [];
   for (const root of getRecurringRoots(transactions)) {
-    if (hasRecurrenceForMonth(transactions, root.id, year, month)) continue;
-    const rootDate = new Date(root.date);
-    const forecastDate = new Date(year, month - 1, Math.min(rootDate.getDate(), new Date(year, month, 0).getDate()), 12, 0, 0);
-    if (forecastDate < rootDate) continue;
+    if (hasRecurrenceForMonth(transactions, root.id, year, month, root.userId)) continue;
+    if (isMonthSkipped(root, year, month) || isSeriesEnded(root, year, month)) continue;
+
+    const rootDate = parseLocalDate(root.date);
+    // The root's own month (and earlier) is already real: only later months are projected.
+    if (year < rootDate.getFullYear() || (year === rootDate.getFullYear() && month <= rootDate.getMonth() + 1)) continue;
 
     projected.push({
       id: `proj-rec-${root.id}-${year}-${month}`,
@@ -53,43 +64,48 @@ export const projectRecurringTransactions = (transactions, year, month) => {
   return projected;
 };
 
-export const projectInstallments = (transactions, year, month) => {
-  const projected = [];
-  for (const root of getInstallmentRoots(transactions)) {
-    const total = Number(root.installments) || 0;
-    const current = Number(root.installmentNumber) || 1;
-    const rootDate = new Date(root.date);
+export const projectInstallments = (transactions, year, month) =>
+  projectLegacyInstallmentsForMonth(transactions, year, month).map((p) => ({
+    id: p.id,
+    type: 'expense',
+    amount: p.amount,
+    description: p.description,
+    categoryName: getTransactionCategoryLabel(p.root),
+    source: 'installment',
+  }));
 
-    for (let n = current + 1; n <= total; n += 1) {
-      const offset = n - current;
-      const target = addMonths(rootDate.getFullYear(), rootDate.getMonth() + 1, offset);
-      if (target.year !== year || target.month !== month) continue;
-      if (hasInstallmentInMonth(transactions, root, year, month)) continue;
+/** Entries already saved for the month (installments of the new model, future-dated entries). */
+export const projectScheduledTransactions = (transactions, year, month) =>
+  transactions
+    .filter((t) => (t.type === 'income' || t.type === 'expense') && inMonth(t, year, month))
+    .map((t) => ({
+      id: `sched-${t.id}`,
+      type: t.type,
+      amount: Number(t.amount) || 0,
+      description: t.description,
+      categoryName: getTransactionCategoryLabel(t),
+      source: 'scheduled',
+    }));
 
-      projected.push({
-        id: `proj-inst-${root.id}-${n}`,
-        type: 'expense',
-        amount: Number(root.amount) || 0,
-        description: `${root.description} (${n}/${total})`,
-        categoryName: getTransactionCategoryLabel(root),
-        source: 'installment',
-      });
-    }
-  }
-  return projected;
-};
+/**
+ * Subscriptions for the month. When `transactions` is given, a subscription already covered by a
+ * recurring root or by a real expense of that month is left out (no double counting).
+ */
+export const projectSubscriptions = (subscriptions = [], year, month, transactions = []) => {
+  const recurringExpenseRoots = getRecurringRoots(transactions).filter((r) => r.type === 'expense');
+  const monthExpenses = transactions.filter((t) => t.type === 'expense' && inMonth(t, year, month));
 
-export const projectSubscriptions = (subscriptions = [], year, month) => {
   const projected = [];
   for (const sub of subscriptions) {
-    const amount = Number(sub.averageAmount ?? sub.amount) || 0;
-    if (amount <= 0) continue;
-    if (sub.status === 'ignored') continue;
+    if (!isActiveSubscription(sub)) continue;
+    const name = subscriptionName(sub);
+    if (recurringExpenseRoots.some((r) => descriptionsAreSimilar(r.description, name))) continue;
+    if (monthExpenses.some((t) => descriptionsAreSimilar(t.description, name))) continue;
 
     projected.push({
       id: `proj-sub-${sub.id || sub.merchant}-${year}-${month}`,
       type: 'expense',
-      amount,
+      amount: Number(sub.averageAmount ?? sub.amount) || 0,
       description: sub.name || sub.merchant || 'Assinatura',
       categoryName: sub.categoryName || 'Outros',
       source: 'subscription',
@@ -98,32 +114,22 @@ export const projectSubscriptions = (subscriptions = [], year, month) => {
   return projected;
 };
 
-const computeVariableExpenseBaseline = (transactions, referenceDate = new Date()) => {
-  const recurringDesc = new Set(getRecurringRoots(transactions).map((t) => t.description?.toLowerCase()));
-  const installmentDesc = new Set(getInstallmentRoots(transactions).map((t) => t.description?.toLowerCase()));
+const makeSubscriptionMatcher = (subscriptions = []) => {
+  const names = subscriptions.filter(isActiveSubscription).map(subscriptionName).filter(Boolean);
+  if (!names.length) return undefined;
+  return (tx) => names.some((name) => descriptionsAreSimilar(tx.description, name));
+};
 
-  let total = 0;
-  let months = 0;
-  for (let i = 1; i <= 3; i += 1) {
-    const ref = addMonths(referenceDate.getFullYear(), referenceDate.getMonth() + 1, -i);
-    const monthTxs = transactions.filter((t) => {
-      const d = new Date(t.date);
-      return d.getFullYear() === ref.year && d.getMonth() + 1 === ref.month;
-    });
-    const variable = monthTxs
-      .filter((t) => {
-        if (t.type !== 'expense') return false;
-        const desc = String(t.description || '').toLowerCase();
-        if (recurringDesc.has(desc)) return false;
-        if (installmentDesc.has(desc)) return false;
-        if (t.isRecurring || t.parentId) return false;
-        return true;
-      })
-      .reduce((s, t) => s + (Number(t.amount) || 0), 0);
-    total += variable;
-    months += 1;
-  }
-  return months > 0 ? total / months : 0;
+/**
+ * Variable spend baseline (see spendForecast.js), without detected subscriptions.
+ * `daily` is the same rate the Hub/chat forecast uses for the days left in the month, so both
+ * screens agree; `monthly` (x30) is only the figure shown on the cash-flow screen.
+ */
+const computeVariableExpenseBaseline = (transactions, referenceDate = new Date(), subscriptions = []) => {
+  const base = computeSpendBaseline(transactions, referenceDate, {
+    excludeTx: makeSubscriptionMatcher(subscriptions),
+  });
+  return { daily: base.dailyVariableAverage, monthly: base.monthlyVariableAverage };
 };
 
 export const projectFutureTransactions = ({
@@ -133,18 +139,24 @@ export const projectFutureTransactions = ({
   month,
   variableExpenseBaseline = 0,
 }) => {
+  const scheduled = projectScheduledTransactions(transactions, year, month);
   const recurring = projectRecurringTransactions(transactions, year, month);
   const installments = projectInstallments(transactions, year, month);
-  const subs = projectSubscriptions(subscriptions, year, month);
+  const subs = projectSubscriptions(subscriptions, year, month, transactions);
 
-  const income = recurring.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-  const recurringExpense = recurring.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+  const sum = (list, type) => list.filter((t) => t.type === type).reduce((s, t) => s + t.amount, 0);
+
+  const scheduledIncome = sum(scheduled, 'income');
+  const scheduledExpense = sum(scheduled, 'expense');
+  const recurringIncome = sum(recurring, 'income');
+  const recurringExpense = sum(recurring, 'expense');
   const installmentExpense = installments.reduce((s, t) => s + t.amount, 0);
   const subscriptionExpense = subs.reduce((s, t) => s + t.amount, 0);
   const variableExpense = variableExpenseBaseline;
 
-  const projectedIncome = income;
-  const projectedExpenses = recurringExpense + installmentExpense + subscriptionExpense + variableExpense;
+  const projectedIncome = scheduledIncome + recurringIncome;
+  const projectedExpenses =
+    scheduledExpense + recurringExpense + installmentExpense + subscriptionExpense + variableExpense;
   const projectedBalance = projectedIncome - projectedExpenses;
 
   return {
@@ -155,13 +167,15 @@ export const projectFutureTransactions = ({
     projectedExpenses,
     projectedBalance,
     breakdown: {
-      recurringIncome: income,
+      recurringIncome,
       recurringExpense,
+      scheduledIncome,
+      scheduledExpense,
       installmentExpense,
       subscriptionExpense,
       variableExpense,
     },
-    items: [...recurring, ...installments, ...subs],
+    items: [...scheduled, ...recurring, ...installments, ...subs],
   };
 };
 
@@ -273,7 +287,8 @@ export const buildCashFlowForecast = ({
   monthsAhead = 6,
   referenceDate = new Date(),
 }) => {
-  const variableBaseline = computeVariableExpenseBaseline(transactions, referenceDate);
+  const variableBaseline = computeVariableExpenseBaseline(transactions, referenceDate, subscriptions);
+  const dailyVariable = variableBaseline.daily;
   const months = [];
 
   for (let i = 1; i <= monthsAhead; i += 1) {
@@ -288,7 +303,7 @@ export const buildCashFlowForecast = ({
         subscriptions,
         year,
         month,
-        variableExpenseBaseline: variableBaseline,
+        variableExpenseBaseline: dailyVariable * new Date(year, month, 0).getDate(),
       })
     );
   }
@@ -332,7 +347,7 @@ export const buildCashFlowForecast = ({
     summary,
     alerts,
     chartData,
-    variableExpenseBaseline: variableBaseline,
+    variableExpenseBaseline: variableBaseline.monthly,
     monthsAhead,
   };
 };

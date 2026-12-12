@@ -5,6 +5,7 @@ import {
   computeBudgetStats,
   getCardInvoiceStats,
 } from './financeCalculations.js';
+import { startOfLocalDay, endOfLocalDay } from './dateUtils.js';
 
 export const calculateVariation = (valueA, valueB) => {
   const a = Number(valueA) || 0;
@@ -218,9 +219,9 @@ export const comparePeriods = ({
 
 export const filterTransactionsByDateRange = (transactions, startDate, endDate) => {
   if (!startDate || !endDate) return [];
-  const start = new Date(startDate);
-  const end = new Date(endDate);
-  end.setHours(23, 59, 59, 999);
+  // "AAAA-MM-DD" is a local day: `new Date(str)` (UTC) used to cut 31/12 off the annual comparison.
+  const start = startOfLocalDay(startDate);
+  const end = endOfLocalDay(endDate);
   return transactions.filter((t) => {
     const d = new Date(t.date);
     return d >= start && d <= end;

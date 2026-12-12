@@ -9,6 +9,7 @@ import {
   getDocs,
 } from 'firebase/firestore';
 import { logFirestoreRead, logFirestoreQuery } from '../utils/firestoreDebug.js';
+import { stripUndefined } from '../utils/firestorePayload.js';
 
 const COLLECTION_NAME = 'tasks';
 
@@ -85,7 +86,7 @@ export const addTask = async (projectId, payload) => {
 export const updateTask = async (taskId, data) => {
   try {
     const ref = doc(db, COLLECTION_NAME, taskId);
-    await updateDoc(ref, { ...data, updatedAt: new Date().toISOString() });
+    await updateDoc(ref, stripUndefined({ ...data, updatedAt: new Date().toISOString() }));
   } catch (error) {
     console.error('Error updating task:', error);
     throw error;

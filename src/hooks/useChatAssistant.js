@@ -33,6 +33,7 @@ export function useChatAssistant({
   customCategories,
   activeProjectId,
   calculateForecast,
+  canAddToProject = true,
 }) {
   const [chatOpen, setChatOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
@@ -286,7 +287,20 @@ export function useChatAssistant({
 
     setTimeout(() => {
       const answers = results.filter((r) => r.type === 'answer');
-      const actions = results.filter((r) => r.type === 'action').map((r) => r.payload);
+      let actions = results.filter((r) => r.type === 'action').map((r) => r.payload);
+
+      if (actions.length > 0 && !canAddToProject) {
+        // Read-only members cannot write (rules would answer PERMISSION_DENIED): explain instead.
+        actions = [];
+        setChatMessages((prev) => [
+          ...prev,
+          {
+            id: crypto.randomUUID(),
+            sender: 'bot',
+            text: 'Você tem acesso somente leitura neste projeto, então não posso registrar lançamentos. Posso responder sobre saldo, gastos e previsão.',
+          },
+        ]);
+      }
 
       if (answers.length > 0) {
         answers.forEach((a) => {
@@ -312,6 +326,7 @@ export function useChatAssistant({
     chatInput,
     pendingActions,
     processChatMessage,
+    canAddToProject,
     handleChatConfirm,
     handleChatCancel,
     selectedMonth,

@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { describe, it, beforeAll, afterAll, beforeEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import {
   initializeTestEnvironment,
   assertSucceeds,
@@ -10,6 +10,7 @@ import {
   collection, query, where, orderBy, writeBatch, arrayUnion, arrayRemove,
   deleteField, serverTimestamp, Timestamp,
 } from 'firebase/firestore';
+import { deleteProjectData } from '../../src/services/projectCascade.js';
 
 // All data below is fictitious.
 const USERS = ['owner', 'adder', 'viewer', 'manager', 'removed', 'outsider', 'invitee', 'blocked'];
@@ -632,5 +633,145 @@ describe('módulos do Atrio (mesmo projeto Firebase)', () => {
     await assertFails(setDoc(doc(as('owner'), ...path), { km: 1 }));
     await assertFails(setDoc(doc(as('blocked'), 'users', 'blocked', 'modules', 'fitness', 'sessions', 's1'), { km: 1 }));
     await assertFails(setDoc(doc(as('outsider'), 'users', 'outsider', 'modules', 'outro', 'x', 'y'), { a: 1 }));
+  });
+});
+
+describe('fase 2: excluir projeto apaga os dados do projeto', () => {
+  const COLLS = ['transactions', 'tasks', 'creditCards', 'importBatches', 'purchaseInvoices', 'activityLogs', 'savingsScenarios'];
+
+  beforeEach(() => seed(async (db) => {
+    for (const name of COLLS) {
+      await setDoc(doc(db, name, 'byAdder'), record('adder'));
+      await setDoc(doc(db, name, 'byRemoved'), record('removed'));
+      await setDoc(doc(db, name, 'byOwner'), record('owner'));
+      await setDoc(doc(db, name, 'personalOfOutsider'), record('outsider', null));
+    }
+    await setDoc(doc(db, 'projectInvites', `${P}_a@example.test`), invite({ toEmail: 'a@example.test' }));
+    await setDoc(doc(db, 'userSubscriptions', 'adder', 'items', 's1'), { userId: 'adder', projectId: P });
+    await setDoc(doc(db, 'userSubscriptions', 'removed', 'items', 's2'), { userId: 'removed', projectId: P });
+    await setDoc(doc(db, 'userSubscriptions', 'adder', 'items', 's3'), { userId: 'adder', projectId: null });
+    await setDoc(doc(db, 'budgets', `owner_${P}`), { ownerId: 'owner', projectId: P });
+  }));
+
+  const countInProject = async (name) => {
+    let size = -1;
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      size = (await getDocs(query(collection(ctx.firestore(), name), where('projectId', '==', P)))).size;
+    });
+    return size;
+  };
+
+  it('o dono apaga tudo do projeto (inclusive o que outros membros gravaram), depois o projeto', async () => {
+    const owner = as('owner');
+    const project = { id: P, userId: 'owner', collaborators: ['adder', 'viewer', 'manager'], removedMembers: { removed: 'x' }, collaboratorRoles: { adder: 'add' } };
+    await deleteProjectData(owner, project, 'owner');
+
+    for (const name of COLLS) {
+      if (name !== 'transactions') expect(await countInProject(name), name).toBe(0);
+    }
+    expect(await countInProject('transactions')).toBe(0);
+    await assertSucceeds(deleteProjectBatch(owner, 'owner'));
+
+    // nada de fora foi tocado
+    await seed(async (db) => {
+      for (const name of COLLS) {
+        expect((await getDoc(doc(db, name, 'personalOfOutsider'))).exists(), name).toBe(true);
+      }
+      expect((await getDoc(doc(db, 'userSubscriptions', 'adder', 'items', 's3'))).exists()).toBe(true);
+      expect((await getDoc(doc(db, 'budgets', `owner_${P}`))).exists()).toBe(false);
+      expect((await getDoc(doc(db, 'projectInvites', `${P}_a@example.test`))).exists()).toBe(false);
+      expect((await getDoc(doc(db, 'userSubscriptions', 'removed', 'items', 's2'))).exists()).toBe(false);
+    });
+  });
+
+  it('quem não é dono não apaga lotes, atividades, notas nem assinaturas de outros', async () => {
+    for (const uid of ['manager', 'adder', 'viewer', 'outsider']) {
+      await assertFails(deleteDoc(doc(as(uid), 'importBatches', 'byOwner')));
+      await assertFails(deleteDoc(doc(as(uid), 'activityLogs', 'byOwner')));
+      await assertFails(deleteDoc(doc(as(uid), 'purchaseInvoices', 'byOwner')));
+      await assertFails(deleteDoc(doc(as(uid), 'savingsScenarios', 'byOwner')));
+      if (uid !== 'adder') await assertFails(deleteDoc(doc(as(uid), 'userSubscriptions', 'adder', 'items', 's1')));
+    }
+  });
+
+  it('o dono não apaga lotes e atividades pessoais de outra pessoa', async () => {
+    await assertFails(deleteDoc(doc(as('owner'), 'importBatches', 'personalOfOutsider')));
+    await assertFails(deleteDoc(doc(as('owner'), 'activityLogs', 'personalOfOutsider')));
+    await assertFails(deleteDoc(doc(as('owner'), 'userSubscriptions', 'adder', 'items', 's3')));
+  });
+
+  it('o dono do projeto lê as assinaturas do projeto de cada membro (para apagar)', async () => {
+    await assertSucceeds(getDocs(query(collection(as('owner'), 'userSubscriptions', 'adder', 'items'), where('projectId', '==', P))));
+    await assertFails(getDocs(query(collection(as('outsider'), 'userSubscriptions', 'adder', 'items'), where('projectId', '==', P))));
+  });
+
+  it('convites: o dono lista pelo projeto e por fromUid; sem fromUid a consulta é recusada', async () => {
+    await assertSucceeds(getDocs(query(collection(as('owner'), 'projectInvites'), where('projectId', '==', P), where('fromUid', '==', 'owner'))));
+    await assertFails(getDocs(query(collection(as('owner'), 'projectInvites'), where('projectId', '==', P))));
+  });
+});
+
+describe('fase 2: cartões do projeto para todos os membros', () => {
+  beforeEach(() => seed(async (db) => {
+    await setDoc(doc(db, 'creditCards', 'cardOwner'), record('owner'));
+    await setDoc(doc(db, 'creditCards', 'cardOwnerPersonal'), record('owner', 'geral'));
+  }));
+
+  it('colaborador (add, view, manage) lista pelo projeto, não só os que ele criou', async () => {
+    for (const uid of ['adder', 'viewer', 'manager', 'owner']) {
+      const snap = await assertSucceeds(getDocs(query(collection(as(uid), 'creditCards'), where('projectId', '==', P))));
+      expect(snap.docs.map((d) => d.id), uid).toEqual(['cardOwner']);
+    }
+  });
+
+  it('quem não é membro e o ex-membro não listam', async () => {
+    await assertFails(getDocs(query(collection(as('outsider'), 'creditCards'), where('projectId', '==', P))));
+    await assertFails(getDocs(query(collection(as('removed'), 'creditCards'), where('projectId', '==', P))));
+  });
+
+  it('cartão pessoal continua só do dono (consulta por userId + geral)', async () => {
+    const own = await assertSucceeds(getDocs(query(collection(as('owner'), 'creditCards'), where('userId', '==', 'owner'), where('projectId', '==', 'geral'))));
+    expect(own.docs.map((d) => d.id)).toEqual(['cardOwnerPersonal']);
+    await assertFails(getDocs(query(collection(as('adder'), 'creditCards'), where('userId', '==', 'owner'), where('projectId', '==', 'geral'))));
+  });
+});
+
+describe('fase 2: recorrência e parcelas com id fixo', () => {
+  const clone = (userId, over = {}) => ({ ...record(userId), parentId: 'rent', isRecurring: false, ...over });
+
+  it('gravar o mesmo clone duas vezes não duplica (mesmo documento)', async () => {
+    const db = as('adder');
+    await assertSucceeds(setDoc(doc(db, 'transactions', 'rent_2026-03'), clone('adder')));
+    await assertSucceeds(setDoc(doc(db, 'transactions', 'rent_2026-03'), clone('adder')));
+    const snap = await getDocs(query(collection(db, 'transactions'), where('projectId', '==', P), where('parentId', '==', 'rent')));
+    expect(snap.size).toBe(1);
+  });
+
+  it('outro membro não sobrescreve o clone de quem gerou (só o autor da raiz gera)', async () => {
+    await assertSucceeds(setDoc(doc(as('adder'), 'transactions', 'rent_2026-03'), clone('adder')));
+    await assertFails(setDoc(doc(as('manager'), 'transactions', 'rent_2026-03'), clone('manager')));
+  });
+
+  it('exceção e fim da série ficam na raiz (autor e quem pode incluir atualizam; view não)', async () => {
+    await seed((db) => setDoc(doc(db, 'transactions', 'rent'), { ...record('adder'), isRecurring: true }));
+    await assertSucceeds(updateDoc(doc(as('adder'), 'transactions', 'rent'), { skippedMonths: arrayUnion('2026-03') }));
+    await assertSucceeds(updateDoc(doc(as('manager'), 'transactions', 'rent'), { recurrenceEnd: '2026-12' }));
+    await assertFails(updateDoc(doc(as('viewer'), 'transactions', 'rent'), { skippedMonths: arrayUnion('2026-04') }));
+  });
+
+  it('consulta de raízes recorrentes do usuário (userId + isRecurring [+ projectId]) é aceita', async () => {
+    await assertSucceeds(getDocs(query(collection(as('adder'), 'transactions'), where('userId', '==', 'adder'), where('isRecurring', '==', true))));
+    await assertSucceeds(getDocs(query(collection(as('adder'), 'transactions'), where('userId', '==', 'adder'), where('isRecurring', '==', true), where('projectId', '==', P))));
+  });
+
+  it('consulta das ocorrências existentes de uma série (userId + parentId) é aceita', async () => {
+    await assertSucceeds(getDocs(query(collection(as('adder'), 'transactions'), where('userId', '==', 'adder'), where('parentId', '==', 'rent'))));
+    await assertFails(getDocs(query(collection(as('adder'), 'transactions'), where('parentId', '==', 'rent'))));
+  });
+
+  it('parcelas futuras: a janela de leitura por data até 60 meses à frente é aceita', async () => {
+    const db = as('adder');
+    await assertSucceeds(setDoc(doc(db, 'transactions', 'g_2'), { ...record('adder'), date: '2027-02-10T12:00:00.000Z' }));
+    await assertSucceeds(getDocs(query(collection(db, 'transactions'), where('projectId', '==', P), where('date', '>=', '2025-06-01T00:00:00.000Z'), where('date', '<=', '2031-12-31T23:59:59.999Z'), orderBy('date', 'desc'))));
   });
 });

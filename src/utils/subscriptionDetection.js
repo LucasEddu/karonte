@@ -1,4 +1,5 @@
 import { normalizeDescription } from './statementParser.js';
+import { isFixedCommitment } from './spendForecast.js';
 
 const SUBSCRIPTION_KEYWORDS = [
   'netflix', 'spotify', 'prime', 'amazon', 'disney', 'google', 'apple', 'icloud',
@@ -66,7 +67,8 @@ export const getSubscriptionConfidence = (group) => {
 };
 
 export const groupRecurringTransactions = (transactions) => {
-  const expenses = transactions.filter((t) => t.type === 'expense' && t.amount > 0);
+  // Installments and explicit recurrences are already scheduled commitments, not subscriptions to guess.
+  const expenses = transactions.filter((t) => t.type === 'expense' && t.amount > 0 && !isFixedCommitment(t));
   const groups = [];
 
   for (const tx of expenses) {
